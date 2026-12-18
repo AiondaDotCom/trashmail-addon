@@ -3,7 +3,7 @@
 import { seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails } from "../real-emails";
-import { safariAccount, safariChoice, safariDefaults, safariAvailable, safariStatus, message } from "../safari";
+import { safariPrepareAddress, safariAccount, safariChoice, safariDefaults, safariAvailable, safariStatus, message } from "../safari";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -286,7 +286,8 @@ function openLoginWindow() {
  * und „Abbruch" tat nichts (gemessen 28.10.2026, Safari 26.6, macOS).
  */
 async function createAddressForPage() {
-    if (!(await isLoggedIn())) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
         openLoginWindow();
         return;
     }

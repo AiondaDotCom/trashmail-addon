@@ -191,6 +191,44 @@
     }
     return (await safariChoice()).selected;
   }
+  async function safariAction(state, action, data = {}) {
+    const result = await native({
+      ...data,
+      action,
+      revision: state.revision,
+      ...state.selected ? { id: state.selected.id } : {},
+      ...state.pending ? { pending: state.pending } : {}
+    });
+    if (["manual", "register", "connect", "disconnect"].includes(action)) {
+      await api2().storage.local.set({ safariChanged: Date.now() }).catch(() => void 0);
+    }
+    return result;
+  }
+  async function safariDefaults(a) {
+    const result = await native({ action: "defaults", id: a.id, revision: a.revision });
+    const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+    if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
+      throw new Error(message("safariUnavailable"));
+    }
+    return { real_emails: result.emails, domains: result.domains };
+  }
+  async function safariPrepareAddress() {
+    try {
+      const state = await safariChoice();
+      if (state.mode === "off" && state.app) {
+        await safariAction(state, "connect");
+        const connected = await safariChoice();
+        return connected.mode === "auto" && connected.selected?.id === state.app.id && !connected.pending;
+      }
+      if (!state.selected || state.pending) {
+        return false;
+      }
+      await safariDefaults(state.selected);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async function safariAddresses(a) {
     const result = await native({ action: "addresses", id: a.id, revision: a.revision });
     const pairs = [];
@@ -312,7 +350,8 @@
   }
   async function openCreateAddress(parentTab, frameId) {
     const ctx = { url: parentTab.url, windowId: parentTab.windowId, tabId: parentTab.id, frameId };
-    if (!await isLoggedIn()) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
       if (safariAvailable()) {
         await browser.runtime.openOptionsPage();
         return;

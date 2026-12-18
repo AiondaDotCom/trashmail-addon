@@ -122,6 +122,22 @@ export async function safariDefaults(a: SafariAccount) {
     return { real_emails: result.emails, domains: result.domains };
 }
 
+// Ausschließlich der bewusste Klick auf „Adresse hinzufügen“ darf nach
+// einer Safari-Abmeldung neu verbinden. Ein manueller PAT bleibt maßgeblich.
+export async function safariPrepareAddress(): Promise<boolean> {
+    try {
+        const state = await safariChoice();
+        if (state.mode === "off" && state.app) {
+            await safariAction(state, "connect");
+            const connected = await safariChoice();
+            return connected.mode === "auto" && connected.selected?.id === state.app.id && !connected.pending;
+        }
+        if (!state.selected || state.pending) { return false; }
+        await safariDefaults(state.selected);
+        return true;
+    } catch { return false; }
+}
+
 export async function safariCreate(a: SafariAccount, data: object): Promise<void> {
     const now = await safariAccount();
     if (!now || now.id !== a.id || now.revision !== a.revision) { throw new Error(message("safariChanged")); }

@@ -1,6 +1,6 @@
 import { seiteOeffnen } from "./fenster";
 import { getOrgDomainResolver, type OrgDomainResolver } from "./public-suffix";
-import { safariAccount, safariAddresses, safariAvailable } from "./safari";
+import { safariPrepareAddress, safariAccount, safariAddresses, safariAvailable } from "./safari";
 import { BACKGROUND_LOGIN_BLOCK_KEY, backgroundLoginBlockFor, isBackgroundLoginBlocked, isSessionRejected } from "./session-codes";
 
 // Compatibility layer for browser and chrome
@@ -144,7 +144,8 @@ async function openCreateAddress(parentTab: chrome.tabs.Tab, frameId: number): P
     // Abgemeldet? Absicht merken und Login zeigen - nach dem Login setzt der
     // auth_completed-Handler das Einfuegen automatisch fort (kein "im Regen
     // stehen lassen"). Ohne Session/Zugangsdaten kann keine DEA erstellt werden.
-    if (!(await isLoggedIn())) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
         if (safariAvailable()) {
             await browser.runtime.openOptionsPage();
             return;

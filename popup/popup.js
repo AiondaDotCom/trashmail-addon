@@ -231,6 +231,19 @@
     }
     return (await safariChoice()).selected;
   }
+  async function safariAction(state, action, data = {}) {
+    const result = await native({
+      ...data,
+      action,
+      revision: state.revision,
+      ...state.selected ? { id: state.selected.id } : {},
+      ...state.pending ? { pending: state.pending } : {}
+    });
+    if (["manual", "register", "connect", "disconnect"].includes(action)) {
+      await api2().storage.local.set({ safariChanged: Date.now() }).catch(() => void 0);
+    }
+    return result;
+  }
   function safariStatus(state) {
     if (state.rejected) {
       return message("safariRejected");
@@ -254,6 +267,23 @@
       throw new Error(message("safariUnavailable"));
     }
     return { real_emails: result.emails, domains: result.domains };
+  }
+  async function safariPrepareAddress() {
+    try {
+      const state = await safariChoice();
+      if (state.mode === "off" && state.app) {
+        await safariAction(state, "connect");
+        const connected = await safariChoice();
+        return connected.mode === "auto" && connected.selected?.id === state.app.id && !connected.pending;
+      }
+      if (!state.selected || state.pending) {
+        return false;
+      }
+      await safariDefaults(state.selected);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // trashmail-addon/ts/popup/popup.ts
@@ -440,7 +470,8 @@
     })();
   }
   async function createAddressForPage() {
-    if (!await isLoggedIn()) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
       openLoginWindow();
       return;
     }

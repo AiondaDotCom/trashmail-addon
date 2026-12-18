@@ -75,6 +75,50 @@ describe("Safari App-Anmeldung #c204188e", () => {
         await safariAction(await safariChoice(), "connect");
         expect((await safariAccount())?.id).toBe(second.id);
     });
+    it.each(["popup", "menu"])("reconnects only on explicit address creation via %s", async source => {
+        mode = "off";
+        accounts = [second];
+        if (source === "popup") {
+            loadHtmlBody("popup/popup.html");
+            await import("../../ts/popup/popup");
+        } else {
+            await import("../../ts/background");
+        }
+        await tick();
+        expect(mode).toBe("off");
+        if (source === "popup") {
+            document.getElementById("btn-create-address")!.click();
+        } else {
+            mock.contextMenus.onClicked.trigger({ menuItemId: "paste-email", frameId: 2 },
+                { id: 21, windowId: 4, url: "https://shop.test/" });
+        }
+        await tick(8);
+        expect(mock.runtime.openOptionsPageCalls).toBe(0);
+        expect(mode).toBe("auto");
+        expect(send.mock.calls.filter(([, r]) => r.action === "connect")).toHaveLength(1);
+        expect(send.mock.calls.some(([, r]) => r.action === "create")).toBe(false);
+        if (source === "popup") { expect(document.querySelector("iframe")?.src).toContain("create-address.html"); }
+        else { expect(mock.windows.created[0]?.url).toContain("create-address.html"); }
+    });
+    it.each(["missing", "offline", "manual"])("uses settings if direct connection fails (%s)", async reason => {
+        mode = reason === "manual" ? "manual" : "off";
+        if (reason === "missing") { accounts = []; }
+        loadHtmlBody("popup/popup.html");
+        await import("../../ts/popup/popup");
+        await tick();
+        const original = send.getMockImplementation()!;
+        send.mockImplementation(async (app, request) => {
+            if (request.action === "connect" || request.action === "defaults") { throw new Error(); }
+            return original(app, request);
+        });
+        try {
+            document.getElementById("btn-create-address")!.click();
+            await tick(8);
+            expect(mock.runtime.openOptionsPageCalls).toBe(1);
+            expect(document.querySelector("iframe")).toBeNull();
+            expect(send.mock.calls.some(([, r]) => r.action === "connect")).toBe(reason === "offline");
+        } finally { send.mockImplementation(original); }
+    });
     it("migrates a PAT once and drops the legacy data after native storage succeeds", async () => {
         await mock.storage.sync.set({ username: "test", password: "tmpat_test" });
         await safariChoice();
