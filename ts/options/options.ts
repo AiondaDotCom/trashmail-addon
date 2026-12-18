@@ -3,6 +3,9 @@
 import { beimSchliessen, seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails, updateEmailSelect } from "../real-emails";
+import { safariAvailable } from "../safari";
+
+import { safariOptions } from "./safari-controls";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -38,15 +41,18 @@ function elById<T extends HTMLElement = HTMLElement>(id: string): T {
     return el as T;
 }
 
+
+
 // Open welcome screen on switch login button.
 // Zentriert über dem Browserfenster öffnen (sonst landet das Popup oben links).
 // #26f94a61: Ohne Fenster-API (iOS) als Tab; neu geladen wird, sobald er zugeht.
-elById("btn-switch-login").onclick = function () {
-    seiteOeffnen(browser.runtime.getURL("options/welcome.html"), { width: 600, height: 720, bezug: "aktuell" })
+elById("btn-switch-login").onclick = () => openWelcome("");
+function openWelcome(panel: string) {
+    seiteOeffnen(browser.runtime.getURL("options/welcome.html") + (panel ? `#${panel}` : ""), { width: 600, height: 720, bezug: "aktuell" })
         .then((welcome) => {
             beimSchliessen(welcome, () => window.location.reload());
         }).catch((err: unknown) => console.error("[Aionda Mail] Anmeldung konnte nicht geöffnet werden:", err));
-};
+}
 
 /**
  * Abmelden: beendet die Addon-Session UND die Browser-Session (Cookie vom
@@ -140,7 +146,19 @@ function restoreOptions() {
 
     const p1 = browser.storage.sync.get();
     const p2 = browser.storage.local.get(["real_emails", "domains"]);
-    Promise.all([p1, p2]).then(setCurrentOptions).then(async () => {
+    Promise.all([p1, p2]).then(async ([sync, local]) => {
+        if (safariAvailable()) {
+            const row = elById("btn-switch-login").closest<HTMLElement>(".account-row")!;
+            row.style.display = "none";
+            const controls = document.createElement("div");
+            row.before(controls);
+            delete sync.username;
+            delete sync.password;
+            return safariOptions(controls, openWelcome, (username, defaults) => {
+                setCurrentOptions([{ ...sync, username }, defaults]);
+            });
+        }
+        setCurrentOptions([sync, local]);
         const refreshed = await refreshRealEmails();
         if (refreshed) { updateEmailSelect(elById<HTMLSelectElement>("default_email"), refreshed); }
     }).catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error));
@@ -159,7 +177,8 @@ function saveOptions(e: Event) {
     e.preventDefault();
     elById("saved_msg").style.display = "none";
 
-    const getter = browser.storage.sync.get();
+    const getter = browser.storage.sync.get(["default_email", "default_domain", "default_forwards", "default_expire",
+        "default_masq", "default_notify", "default_send", "guardian_enabled"]);
 
     const form = new FormData(e.target as HTMLFormElement);
 
@@ -205,7 +224,7 @@ function resetOptions() {
         "default_email", "default_forwards", "default_expire",
         "default_masq", "default_notify", "default_send",
         "default_domain"];
-    browser.storage.sync.get().then((storage) => {
+    browser.storage.sync.get(options).then((storage) => {
         if (sessionStorage !== null) {
             // Save current options, in case user wants to undo this action.
             sessionStorage.setItem("undo", JSON.stringify(storage));

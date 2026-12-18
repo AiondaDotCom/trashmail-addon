@@ -1,5 +1,6 @@
 import { seiteOeffnen } from "./fenster";
 import { getOrgDomainResolver, type OrgDomainResolver } from "./public-suffix";
+import { safariPrepareAddress, safariAccount, safariAddresses, safariAvailable } from "./safari";
 import { BACKGROUND_LOGIN_BLOCK_KEY, backgroundLoginBlockFor, isBackgroundLoginBlocked, isSessionRejected } from "./session-codes";
 
 // Compatibility layer for browser and chrome
@@ -46,6 +47,10 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function" &
 } else {
     // Firefox Event Page
     browser.runtime.onInstalled.addListener(() => {
+        if (safariAvailable()) {
+            void isLoggedIn().then(ready => { if (!ready) { void browser.runtime.openOptionsPage(); } });
+            return;
+        }
         browser.storage.sync.get("username").then((storage) => {
             if (!("username" in storage) || !storage["username"]) {
                 browser.runtime.openOptionsPage();
@@ -91,6 +96,7 @@ createContextMenu();
 
 /** Angemeldet, wenn Zugangsdaten hinterlegt sind (nach Logout entfernt). */
 async function isLoggedIn(): Promise<boolean> {
+    if (safariAvailable()) { return Boolean(await safariAccount().catch(() => undefined)); }
     const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
     return Boolean(sync.username && sync.password);
 }
@@ -138,7 +144,12 @@ async function openCreateAddress(parentTab: chrome.tabs.Tab, frameId: number): P
     // Abgemeldet? Absicht merken und Login zeigen - nach dem Login setzt der
     // auth_completed-Handler das Einfuegen automatisch fort (kein "im Regen
     // stehen lassen"). Ohne Session/Zugangsdaten kann keine DEA erstellt werden.
-    if (!(await isLoggedIn())) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
+        if (safariAvailable()) {
+            await browser.runtime.openOptionsPage();
+            return;
+        }
         const pending: PendingCreateAddress = { ...ctx, ts: Date.now() };
         await browser.storage.local.set({ "pending_create_address": pending });
         openCenteredPopup(browser.runtime.getURL("options/welcome.html"), 600, 720);
@@ -165,7 +176,15 @@ async function resumePendingCreateAddress(): Promise<void> {
 contextMenus?.onClicked.addListener((event, parentTab) => {
     if (event.menuItemId === "paste-email") {
         openCreateAddress(parentTab!, event.frameId || 0);
-    } else {
+    } else if (typeof event.menuItemId === "string" && event.menuItemId.startsWith("safari:")) {
+        const [, id, index] = event.menuItemId.split(":");
+        void safariAccount().then(app => {
+            const item = menuAddresses?.entries[Number(index)];
+            if (app && app.id === id && menuAddresses?.id === id && item && parentTab?.id !== undefined) {
+                void browser.tabs.sendMessage(parentTab.id, item[0], { frameId: event.frameId });
+            }
+        });
+    } else if (!safariAvailable()) {
         // Paste previous email.
         browser.tabs.sendMessage(parentTab!.id!, event.menuItemId,
             {"frameId": event.frameId});
@@ -176,9 +195,17 @@ contextMenus?.onClicked.addListener((event, parentTab) => {
  * Paste previous address context menus.
  */
 let currentDomain = "";
+// Der Adressverlauf bleibt im Speicher des Hintergrundskripts, an die
+// Auswahl gebunden. Ein Seitenwechsel braucht keinen neuen Serverabruf.
+let menuAddresses: { id: string; entries: [string, string][]; until: number } | undefined;
 let previousAddressMenus: (number | string)[] = [];
 
 browser.storage.onChanged.addListener((changes, area) => {
+    if ("safariChanged" in changes || (safariAvailable() && area === "sync" && ("username" in changes || "password" in changes))) {
+        menuAddresses = undefined;
+        currentDomain = "";
+        void createContextMenu();
+    }
     if ("previous_addresses" in changes) {
         currentDomain = "*invalid*";  // Force context menu to reload.
     }
@@ -207,6 +234,11 @@ async function updateContextMenu(tabId: number, changeInfo: chrome.tabs.OnUpdate
             return;
         }
 
+        const app = safariAvailable() ? await safariAccount() : undefined;
+        if (!app || app.id !== menuAddresses?.id || menuAddresses.until < Date.now()) {
+            if (menuAddresses) { currentDomain = ""; }
+            menuAddresses = undefined;
+        }
         if (domain === currentDomain) {
             return;
         }
@@ -217,7 +249,7 @@ async function updateContextMenu(tabId: number, changeInfo: chrome.tabs.OnUpdate
         previousAddressMenus = [];
 
         // Falls die Domain leer ist, beende das Update
-        if (!currentDomain) {
+        if (!currentDomain || (safariAvailable() && !app)) {
             return;
         }
 
@@ -236,6 +268,17 @@ async function updateContextMenu(tabId: number, changeInfo: chrome.tabs.OnUpdate
             }
         }
 
+        if (app) {
+            const resolver = await getOrgDomainResolver();
+            const site = resolver(new URL(tab.url));
+            const entries = menuAddresses?.entries ?? await safariAddresses(app);
+            if (domain !== currentDomain || (await safariAccount())?.id !== app.id) { return; }
+            menuAddresses ??= { id: app.id, entries, until: Date.now() + 60000 };
+            addresses = entries.filter(([, website]) => {
+                try { return resolver(new URL(website)) === site; }
+                catch { return false; }
+            });
+        }
         for (const [email, urlValue] of addresses) {
             let url: string | URL = urlValue;
             let urlDetail;
@@ -248,7 +291,7 @@ async function updateContextMenu(tabId: number, changeInfo: chrome.tabs.OnUpdate
             }
 
             const id = contextMenus.create({
-                id: email,
+                id: app && menuAddresses ? `safari:${app.id}:${menuAddresses.entries.findIndex(([value]) => value === email)}` : email,
                 contexts: ["editable"],
                 title: `${browser.i18n.getMessage("menuPastePrevious", email)} (${urlDetail})`
             });
@@ -363,6 +406,7 @@ function readDea(sessionId: string): Promise<[TmApiResponse, OrgDomainResolver]>
  * Sitzung aus den Optionen bzw. aus create-address (loginWithStoredPat).
  */
 async function loadAddressesWithStoredSession(): Promise<[TmApiResponse, OrgDomainResolver]> {
+    if (safariAvailable()) { throw new SilentSkip("skip"); }
     const storage = await browser.storage.sync.get(["username", "password"]) as StoredCredentials;
     const username = storage.username;
     const password = storage.password;
@@ -454,6 +498,10 @@ browser.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendR
 
     // Handle update_menu
     if (message.action === "update_menu") {
+        if (menuAddresses) {
+            menuAddresses = undefined;
+            currentDomain = "";
+        }
         (async () => {
             try {
                 if (message.tabId) {

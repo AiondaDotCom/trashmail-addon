@@ -3,6 +3,7 @@
 import { eigeneSeiteSchliessen, fensterAnpassen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { getOrgDomainResolver, type OrgDomainResolver } from "../public-suffix";
+import { message, safariAction, safariAvailable, safariChoice, type SafariState } from "../safari";
 import { BACKGROUND_LOGIN_BLOCK_KEY, isSessionRejected } from "../session-codes";
 
 // Compatibility layer for browser and chrome
@@ -342,6 +343,87 @@ async function checkUsernameAvailability(username: string) {
  * needsPAT=true (legt automatisch einen PAT an und hinterlegt ihn als
  * "Passwort" im Addon-Storage) -> DEAs laden + Fenster schliessen.
  */
+let confirmState: SafariState | undefined;
+async function registerSafari(client: AddonOpaqueClient, username: string, password: string, email: string) {
+    const state = await safariChoice();
+    if (state.configured) { throw new Error(message("safariWait")); }
+    const error = elById("register-error");
+    const submit = elById<HTMLInputElement>("btn-register");
+    const cancel = elById<HTMLButtonElement>("btn-register-cancel");
+    const progress = elById("progress-register");
+    const finish = async () => {
+        const current = await safariChoice();
+        if (current.revision !== state.revision || current.configured) { throw new Error(message("safariChanged")); }
+        const login = await client.passwordOpaqueLogin(username, password);
+        if (!login.session_id) { throw new Error(message("safariUnavailable")); }
+        const token = await client.createAccessTokenOpaque(String(login.session_id), getBrowserName());
+        await safariAction(state, "register", { username, pat: token, email,
+            dev: new URL(API_BASE_URL).hostname === "dev.mail.aionda.com" });
+        const fresh = await safariChoice();
+        if (!fresh.temporary || !fresh.confirmation || fresh.selected?.name !== username) {
+            throw new Error(message("safariChanged"));
+        }
+        progress.style.display = "none";
+        await safariConfirm(fresh, true, email);
+    };
+    try {
+        const captcha = await obtainCaptchaSession();
+        const now = await safariChoice();
+        if (now.revision !== state.revision || now.configured) { throw new Error(message("safariChanged")); }
+        await client.registerAccountV2(username, password, captcha);
+        await finish();
+    } catch (reason) {
+        progress.style.display = "none";
+        cancel.disabled = false;
+        error.textContent = reason instanceof Error ? reason.message : message("safariUnavailable");
+        error.style.display = "block";
+        const recover = document.createElement("button");
+        recover.type = "button";
+        recover.textContent = message("safariRecover");
+        recover.onclick = async () => {
+            recover.disabled = true;
+            try { await finish(); }
+            catch (err) {
+                error.textContent = err instanceof Error ? err.message : message("safariUnavailable");
+                submit.disabled = false;
+            }
+        };
+        error.append(document.createElement("br"), recover);
+    }
+}
+
+async function safariConfirm(state: SafariState, add = false, email = "") {
+    confirmState = state;
+    changePanel("confirm-panel");
+    const error = elById("confirm-error");
+    const check = async () => {
+        if (document.hidden || confirmState !== state) { return; }
+        try {
+            const result = await safariAction(state, "confirm");
+            if (result.confirmed) {
+                if (confirmPollTimer) { clearInterval(confirmPollTimer); }
+                elById("confirm-status-text").textContent = message("confirmDone");
+                setTimeout(() => void eigeneSeiteSchliessen(), 1200);
+            }
+        } catch {
+            error.textContent = message("safariUnavailable");
+            error.style.display = "block";
+        }
+    };
+    if (add) {
+        try {
+            await safariAction(state, "addEmail");
+            elById("confirm-sent-to").textContent = browser.i18n.getMessage("confirmSentTo", email);
+            startResendCooldown(300);
+        } catch {
+            error.textContent = message("safariTarget");
+            error.style.display = "block";
+        }
+    }
+    confirmPollTimer = setInterval(() => void check(), 5000);
+    await check();
+}
+
 function register(e: Event) {
     e.preventDefault();
     const form = new FormData(e.target as HTMLFormElement);
@@ -375,6 +457,15 @@ function register(e: Event) {
     const password = String(form.get("password"));
     const realEmail = String(form.get("email")).trim();
 
+    if (safariAvailable()) {
+        void registerSafari(opaqueClient, username, password, realEmail).catch((err: Error) => {
+            registerError.textContent = err.message;
+            registerError.style.display = "block";
+            progress.style.display = "none";
+            cancelButton.disabled = false;
+        });
+        return;
+    }
     obtainCaptchaSession().then((gameSessionId) => {
         return opaqueClient.registerAccountV2(username, password, gameSessionId);
     }).then(() => {
@@ -573,6 +664,19 @@ elById("btn-confirm-resend").addEventListener("click", () => {
     if (resendButton.disabled) {return;}  // Cooldown laeuft noch
     const confirmError = elById("confirm-error");
     confirmError.style.display = "none";
+    if (safariAvailable()) {
+        if (!confirmState) { return; }
+        resendButton.disabled = true;
+        void safariAction(confirmState, "resend").then(() => {
+            elById("confirm-status-text").textContent = message("confirmResent");
+            startResendCooldown(300);
+        }).catch(() => {
+            resendButton.disabled = false;
+            confirmError.textContent = message("safariUnavailable");
+            confirmError.style.display = "block";
+        });
+        return;
+    }
     callWithReauth("resend_confirmation_email", { "email": confirmEmail }).then(() => {
         elById("confirm-status-text").textContent = browser.i18n.getMessage("confirmResent");
         startResendCooldown(300);  // frische Mail -> neuer Cooldown
@@ -591,6 +695,7 @@ elById("btn-confirm-resend").addEventListener("click", () => {
 
 elById("btn-confirm-skip").addEventListener("click", () => {
     if (confirmPollTimer) {clearInterval(confirmPollTimer);}
+    if (safariAvailable()) { void eigeneSeiteSchliessen(); return; }
     currentSessionId().then((sessionId) => { loadDEAAndClose(sessionId); });
 });
 
@@ -747,6 +852,7 @@ function loadDEAAndClose(sessionId?: string): Promise<void> {
  */
 function login(e: Event) {
     e.preventDefault();
+    if (safariAvailable()) { void browser.runtime.openOptionsPage(); return; }
     const loginButton = elById<HTMLButtonElement>("btn-login");
     const cancelButton = elById<HTMLButtonElement>("btn-login-cancel");
     const progress = elById("progress-login");
@@ -1234,5 +1340,23 @@ elById("register-password").addEventListener("input", updatePasswordStrengthLive
 elById("register-toggle-pw").addEventListener("click", togglePasswordVisibility);
 
 elById("form-lost").addEventListener("submit", resetPassword);
+
+if (safariAvailable()) {
+    elById("btn-show-login").onclick = () => { void browser.runtime.openOptionsPage(); };
+    elById("btn-register-cancel").onclick = () => { void eigeneSeiteSchliessen(); };
+    const registerBtn = elById<HTMLButtonElement>("btn-show-register");
+    registerBtn.disabled = true;
+    void safariChoice().then(async state => {
+        if (location.hash === "#confirm" && state.confirmation) { await safariConfirm(state); return; }
+        if (state.configured) { registerBtn.style.display = "none"; return; }
+        if (state.mode === "manual") {
+            const warning = document.createElement("p");
+            warning.textContent = message("safariReplace");
+            elById("btn-register").before(warning);
+        }
+        registerBtn.disabled = false;
+        if (location.hash === "#register") { registerBtn.click(); }
+    }).catch(() => { registerBtn.textContent = message("safariUnavailable"); });
+}
 
 export {};

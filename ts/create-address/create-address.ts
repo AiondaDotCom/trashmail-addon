@@ -3,6 +3,7 @@
 import { eigeneSeiteSchliessen, fensterAnpassen } from "../fenster";
 import { getOrgDomainResolver } from "../public-suffix";
 import { refreshRealEmails, updateEmailSelect } from "../real-emails";
+import { safariAccount, safariAvailable, safariCreate, safariDefaults, type SafariAccount } from "../safari";
 import { isSessionRejected } from "../session-codes";
 
 // Compatibility layer for browser and chrome
@@ -134,7 +135,31 @@ if (aufruf.has("tab")) {
     parentUrl = aufruf.get("url") ?? undefined;
 }
 const p1 = browser.storage.sync.get();
-const p2 = browser.storage.local.get(["domains", "real_emails", "session_id"]);
+let appAccount: SafariAccount | undefined;
+async function loadLocal(): Promise<CreateAddressLocal> {
+    if (safariAvailable()) {
+        appAccount = await safariAccount();
+        if (!appAccount) { throw new Error(browser.i18n.getMessage("errorSessionExpired")); }
+        const account = appAccount;
+        const check = async () => {
+            if (document.hidden) { return; }
+            const now = await safariAccount().catch(() => undefined);
+            if (!now || now.revision !== account.revision || now.id !== account.id) {
+                for (const id of ["email", "domain"]) { elById(id).replaceChildren(); }
+                elById<HTMLButtonElement>("btn-create").disabled = true;
+                const msg = elById("error_msg");
+                msg.textContent = browser.i18n.getMessage("safariChanged");
+                msg.style.display = "block";
+                window.clearInterval(timer);
+            }
+        };
+        const timer = window.setInterval(() => void check(), 3000);
+        window.addEventListener("focus", () => void check());
+        return safariDefaults(account);
+    }
+    return browser.storage.local.get(["domains", "real_emails", "session_id"]);
+}
+const p2 = loadLocal();
 
 // Set variables passed from background script.
 browser.runtime.onMessage.addListener((message) => {
@@ -219,6 +244,8 @@ const loginDetails: Promise<TmApiResponse> = Promise.all([p1, p2]).then((result:
 }).then((result: [CreateAddressSync, CreateAddressLocal]) => {
     const [sync, local] = result;
 
+    if (appAccount) { return {}; }
+
     // If we have a stored session_id, use it directly. Falls sie serverseitig
     // abgelaufen ist, faengt der Retry in createAddress() das ab (create_dea
     // liefert dann Code 25) und meldet per PAT neu an.
@@ -249,6 +276,7 @@ const loginDetails: Promise<TmApiResponse> = Promise.all([p1, p2]).then((result:
 // #0e21f82b: Vor dem Erstellen auf die Aktualisierung warten, damit weder
 // eine entfernte Zieladresse noch eine inzwischen erneuerte Sitzung benutzt wird.
 const refreshedLogin = loginDetails.then(async (login) => {
+    if (appAccount) { return login; }
     try {
         const refreshed = await refreshRealEmails(login.session_id);
         if (refreshed) {
@@ -268,6 +296,12 @@ void refreshedLogin.catch(() => undefined);
 // Bis 6.1.2 fing der Manager-Knopf sie mit ab, seit er ohne loginDetails
 // auskommt, hing sie lose (Abnahme von 3d946a9).
 loginDetails.catch((error: unknown) => {
+    if (safariAvailable()) {
+        elById<HTMLButtonElement>("btn-create").disabled = true;
+        const message = elById("error_msg");
+        message.textContent = browser.i18n.getMessage("safariUnavailable");
+        message.style.display = "block";
+    }
     console.warn("[TrashMail] Login for create-address failed:", (error as { message?: string })?.message ?? error);
 });
 
@@ -333,45 +367,52 @@ async function createAddress(e: Event) {
             },
         };
 
-        try {
-            await callAPI(data, json);
-        } catch (err) {
-            // create_dea faellt bei ungueltiger Session still auf anonym zurueck.
-            // Bei den bekannten Session-Codes (25 Real-Email, 2 Vault-Guard)
-            // einmal per PAT neu anmelden und wiederholen.
-            if (isCreateDeaSessionError(err)) {
-                data.session_id = await reauthAndGetSession();
+        if (appAccount) {
+            await safariCreate(appAccount, json.data);
+        } else {
+            try {
                 await callAPI(data, json);
-            } else {
-                throw err;
+            } catch (err) {
+                // create_dea faellt bei ungueltiger Session still auf anonym zurueck.
+                // Bei den bekannten Session-Codes (25 Real-Email, 2 Vault-Guard)
+                // einmal per PAT neu anmelden und wiederholen.
+                if (isCreateDeaSessionError(err)) {
+                    data.session_id = await reauthAndGetSession();
+                    await callAPI(data, json);
+                } else {
+                    throw err;
+                }
             }
         }
 
         const address: [string, string | undefined] = [`${String(form.get("disposable_name"))}@${String(form.get("domain"))}`, parentUrl];
 
-        // **Resolver und Storage abrufen**
-        const [storage, orgDomain] = await Promise.all([
-            browser.storage.local.get("previous_addresses"),
-            getOrgDomainResolver(),
-        ]);
+        // Für App-Konten verbleibt der Verlauf beim Server.
+        if (!appAccount) {
+            // **Resolver und Storage abrufen**
+            const [storage, orgDomain] = await Promise.all([
+                browser.storage.local.get("previous_addresses"),
+                getOrgDomainResolver(),
+            ]);
 
-        const addresses = (storage["previous_addresses"] || {}) as Record<string, Array<[string, string | undefined]>>; // Initialisiere, falls nicht vorhanden
+            const addresses = (storage["previous_addresses"] || {}) as Record<string, Array<[string, string | undefined]>>; // Initialisiere, falls nicht vorhanden
 
-        let domain: string;
-        try {
-            domain = orgDomain(new URL(parentUrl as string));
-        } catch (e) {
-            console.error("Ungültige URL:", parentUrl, e);
-            domain = "mail.aionda.com"; // Fallback-Domain
+            let domain: string;
+            try {
+                domain = orgDomain(new URL(parentUrl as string));
+            } catch (e) {
+                console.error("Ungültige URL:", parentUrl, e);
+                domain = "mail.aionda.com"; // Fallback-Domain
+            }
+
+            if (domain in addresses) {
+                addresses[domain]!.push(address);
+            } else {
+                addresses[domain] = [address];
+            }
+
+            await browser.storage.local.set({ "previous_addresses": addresses });
         }
-
-        if (domain in addresses) {
-            addresses[domain]!.push(address);
-        } else {
-            addresses[domain] = [address];
-        }
-
-        await browser.storage.local.set({ "previous_addresses": addresses });
 
         // ** Add address into active tab **
         // Ab hier ist die Adresse SCHON angelegt. Ein Fehlschlag beim Einfuegen
@@ -424,7 +465,14 @@ async function createAddress(e: Event) {
         await eigeneSeiteSchliessen();
 
     } catch (msg) {
-        error.innerText = String(msg);
+        error.innerText = msg instanceof Error ? msg.message : String(msg);
+        if (safariAvailable()) {
+            const settings = document.createElement("button");
+            settings.type = "button";
+            settings.textContent = browser.i18n.getMessage("optionsSettingsTitle");
+            settings.onclick = () => { void browser.runtime.openOptionsPage(); };
+            error.append(document.createElement("br"), settings);
+        }
         error.style.display = "block";
         progress.style.display = "none";
         createButton.disabled = false;

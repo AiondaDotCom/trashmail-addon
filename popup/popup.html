@@ -12,6 +12,10 @@
         * {
             box-sizing: border-box;
         }
+        @media (pointer: coarse) {
+            html { min-width: 320px; }
+            body:not(.mit-formular) { width: 100%; }
+        }
         body {
             width: 260px;
             padding: 0;
@@ -124,7 +128,13 @@
             color: white;
             box-shadow: 0 2px 8px rgba(14, 116, 144, 0.3);
         }
-        .btn-primary:hover {
+        .btn:disabled {
+            cursor: default;
+            background: #e2e8f0;
+            color: #475569;
+            box-shadow: none;
+        }
+        .btn-primary:enabled:hover {
             transform: translateY(-1px);
             box-shadow: 0 4px 12px rgba(14, 116, 144, 0.4);
         }
@@ -161,6 +171,7 @@
             color: #dc2626;
             font-size: 12px;
         }
+        #safari-state { text-align:center; font-size:13px; overflow-wrap:anywhere; margin-bottom:8px; }
     </style>
     <!-- #26f94a61: nur auf iPhone/iPad wirksam (html.ios, gesetzt von translate.js) -->
     <link rel="stylesheet" type="text/css" href="../ios.css" />

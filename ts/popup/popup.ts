@@ -3,6 +3,7 @@
 import { seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails } from "../real-emails";
+import { safariPrepareAddress, safariAccount, safariChoice, safariDefaults, safariAvailable, safariStatus, message } from "../safari";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -258,6 +259,10 @@ elById("security-status").addEventListener("click", openGuardianInfoWindow);
  * blieb der Knopf dort ohne jede Wirkung.
  */
 function openLoginWindow() {
+    if (safariAvailable()) {
+        void browser.runtime.openOptionsPage().then(() => window.close());
+        return;
+    }
     const url = browser.runtime.getURL("options/welcome.html");
     (async () => {
         try {
@@ -281,7 +286,8 @@ function openLoginWindow() {
  * und „Abbruch" tat nichts (gemessen 28.10.2026, Safari 26.6, macOS).
  */
 async function createAddressForPage() {
-    if (!(await isLoggedIn())) {
+    const ready = safariAvailable() ? await safariPrepareAddress() : await isLoggedIn();
+    if (!ready) {
         openLoginWindow();
         return;
     }
@@ -310,6 +316,7 @@ window.addEventListener("message", (event: MessageEvent) => {
 });
 
 async function isLoggedIn(): Promise<boolean> {
+    if (safariAvailable()) { return Boolean(await safariAccount().catch(() => undefined)); }
     const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
     return Boolean(sync.username && sync.password);
 }
@@ -342,15 +349,37 @@ async function addressManager() {
 
 /** Popup an den Login-Zustand anpassen: abgemeldet wird der Haupt-Button zum Anmelde-Button. */
 async function updateLoginStateUI() {
-    if (!(await isLoggedIn())) {
+    if (safariAvailable()) {
+        const status = document.createElement("div");
+        status.id = "safari-state";
+        status.setAttribute("role", "status");
+        status.textContent = message("safariLoading");
+        elById("btn-create-address").before(status);
+        const state = await safariChoice().catch(() => undefined);
+        status.textContent = state ? safariStatus(state) : message("safariUnavailable");
+        if (state?.pending) { status.textContent += ` · ${message("safariPending")}`; }
+        if (state?.selected) {
+            try { await safariDefaults(state.selected); }
+            catch (error) {
+                status.textContent = error instanceof Error ? error.message : message("safariUnavailable");
+                if (state.pending) { status.textContent += ` · ${message("safariPending")}`; }
+            }
+            return;
+        }
+    } else {
+        const sync = await browser.storage.sync.get(["username", "password"]);
+        if (sync.username && sync.password) { return; }
+    }
+    {
         const label = elById("btn-address-manager").querySelector("span:last-child");
         if (label) {
+            label.removeAttribute("data-i18n");
             label.textContent = browser.i18n.getMessage("popupLoginButton");
         }
     }
 }
 updateLoginStateUI();
-void refreshRealEmails().catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error));
+if (!safariAvailable()) { void refreshRealEmails().catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error)); }
 
 elById("btn-address-manager").addEventListener("click", addressManager);
 elById("btn-create-address").addEventListener("click", () => { void createAddressForPage(); });

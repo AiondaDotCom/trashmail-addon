@@ -145,11 +145,11 @@
   function nativePublicSuffix() {
     return browserApi?.publicSuffix;
   }
-  function nativeResolver(api2) {
+  function nativeResolver(api3) {
     return (url) => {
       const hostname = url.hostname;
       try {
-        return api2.getDomain(hostname) ?? hostname;
+        return api3.getDomain(hostname) ?? hostname;
       } catch {
         return hostname;
       }
@@ -166,13 +166,120 @@
   }
   function getOrgDomainResolver() {
     if (!resolverPromise) {
-      const api2 = nativePublicSuffix();
-      resolverPromise = api2 ? Promise.resolve(nativeResolver(api2)) : fallbackResolver().catch((error) => {
+      const api3 = nativePublicSuffix();
+      resolverPromise = api3 ? Promise.resolve(nativeResolver(api3)) : fallbackResolver().catch((error) => {
         resolverPromise = null;
         throw error;
       });
     }
     return resolverPromise;
+  }
+
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
+  function safariAvailable() {
+    const runtime = api2().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  var message = (key) => api2().i18n.getMessage(key);
+  var reasons = {
+    token: "safariRejected",
+    signedOut: "errorSessionExpired",
+    changed: "safariChanged",
+    storage: "safariStorage",
+    pending: "safariPending",
+    invalid: "safariTarget",
+    "12": "safariTaken",
+    "24": "safariTaken",
+    "27": "safariLimit",
+    "29": "safariLimit",
+    "73": "safariVault",
+    "147": "safariTarget"
+  };
+  async function native(payload) {
+    let result;
+    try {
+      result = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", payload);
+    } catch {
+      throw new Error(message("safariUnavailable"));
+    }
+    if (!result || result.error) {
+      throw new Error(message(reasons[String(result?.code ?? result?.error)] ?? "safariUnavailable"));
+    }
+    return result;
+  }
+  var legacyKeys = [
+    "session_id",
+    "real_emails",
+    "domains",
+    "previous_addresses",
+    "is_opaque_account",
+    "pending_create_address",
+    "safariAccount"
+  ];
+  async function safariChoice() {
+    const storage = api2().storage;
+    const local = await storage.local.get(["safariAccount", "safariMigrated"]);
+    const migrating = local.safariMigrated !== true;
+    const old = migrating ? await storage.sync.get(["username", "password"]) : {};
+    const valid = typeof old.username === "string" && Boolean(old.username) && typeof old.password === "string" && old.password.startsWith("tmpat_");
+    const result = await native({ action: "accounts", ...migrating ? {
+      manual: local.safariAccount === "manual",
+      invalid: !valid && Boolean(old.username || old.password),
+      ...valid ? { username: old.username, pat: old.password } : {}
+    } : {} });
+    const revision = result.revision;
+    const mode = result.mode;
+    if (typeof revision !== "string" || !["auto", "manual", "off", "unknown"].includes(String(mode))) {
+      throw new Error(message("safariUnavailable"));
+    }
+    let cleanup = false;
+    if (migrating && mode !== "unknown") {
+      try {
+        const current = await storage.sync.get(["username", "password"]);
+        if (current.username === old.username && current.password === old.password) {
+          if (old.username || old.password) {
+            await storage.sync.remove(["username", "password"]);
+          }
+          await storage.local.remove(legacyKeys);
+          await storage.local.set({ safariMigrated: true });
+        } else {
+          cleanup = true;
+        }
+      } catch {
+        cleanup = true;
+      }
+    }
+    const selected = Array.isArray(result.accounts) && result.accounts.length === 1 && account(result.accounts[0]) ? { ...result.accounts[0], revision } : void 0;
+    return {
+      selected,
+      revision,
+      mode,
+      cleanup,
+      app: account(result.app) ? result.app : void 0,
+      configured: result.configured === true,
+      temporary: result.temporary === true,
+      rejected: result.rejected === true,
+      confirmation: result.confirmation === true,
+      pending: typeof result.pending === "string" ? result.pending : void 0
+    };
+  }
+  async function safariAction(state, action, data = {}) {
+    const result = await native({
+      ...data,
+      action,
+      revision: state.revision,
+      ...state.selected ? { id: state.selected.id } : {},
+      ...state.pending ? { pending: state.pending } : {}
+    });
+    if (["manual", "register", "connect", "disconnect"].includes(action)) {
+      await api2().storage.local.set({ safariChanged: Date.now() }).catch(() => void 0);
+    }
+    return result;
   }
 
   // trashmail-addon/ts/session-codes.ts
@@ -414,10 +521,10 @@
         return;
       }
       availability.classList.add("invalid");
-      const message = document.createElement("span");
-      message.textContent = data.error || browser2.i18n.getMessage("registerUsernameTaken");
-      availability.appendChild(message);
-      usernameInput.setCustomValidity(message.textContent ?? "taken");
+      const message2 = document.createElement("span");
+      message2.textContent = data.error || browser2.i18n.getMessage("registerUsernameTaken");
+      availability.appendChild(message2);
+      usernameInput.setCustomValidity(message2.textContent ?? "taken");
       const suggestions = data.suggestions ?? [];
       if (suggestions.length > 0) {
         availability.appendChild(document.createElement("br"));
@@ -442,6 +549,102 @@
     } catch (e) {
       console.warn("[Aionda Mail] Username availability check failed:", e);
     }
+  }
+  var confirmState;
+  async function registerSafari(client, username, password, email) {
+    const state = await safariChoice();
+    if (state.configured) {
+      throw new Error(message("safariWait"));
+    }
+    const error = elById("register-error");
+    const submit = elById("btn-register");
+    const cancel = elById("btn-register-cancel");
+    const progress = elById("progress-register");
+    const finish = async () => {
+      const current = await safariChoice();
+      if (current.revision !== state.revision || current.configured) {
+        throw new Error(message("safariChanged"));
+      }
+      const login2 = await client.passwordOpaqueLogin(username, password);
+      if (!login2.session_id) {
+        throw new Error(message("safariUnavailable"));
+      }
+      const token = await client.createAccessTokenOpaque(String(login2.session_id), getBrowserName());
+      await safariAction(state, "register", {
+        username,
+        pat: token,
+        email,
+        dev: new URL(API_BASE_URL).hostname === "dev.mail.aionda.com"
+      });
+      const fresh = await safariChoice();
+      if (!fresh.temporary || !fresh.confirmation || fresh.selected?.name !== username) {
+        throw new Error(message("safariChanged"));
+      }
+      progress.style.display = "none";
+      await safariConfirm(fresh, true, email);
+    };
+    try {
+      const captcha = await obtainCaptchaSession();
+      const now = await safariChoice();
+      if (now.revision !== state.revision || now.configured) {
+        throw new Error(message("safariChanged"));
+      }
+      await client.registerAccountV2(username, password, captcha);
+      await finish();
+    } catch (reason) {
+      progress.style.display = "none";
+      cancel.disabled = false;
+      error.textContent = reason instanceof Error ? reason.message : message("safariUnavailable");
+      error.style.display = "block";
+      const recover = document.createElement("button");
+      recover.type = "button";
+      recover.textContent = message("safariRecover");
+      recover.onclick = async () => {
+        recover.disabled = true;
+        try {
+          await finish();
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : message("safariUnavailable");
+          submit.disabled = false;
+        }
+      };
+      error.append(document.createElement("br"), recover);
+    }
+  }
+  async function safariConfirm(state, add = false, email = "") {
+    confirmState = state;
+    changePanel("confirm-panel");
+    const error = elById("confirm-error");
+    const check = async () => {
+      if (document.hidden || confirmState !== state) {
+        return;
+      }
+      try {
+        const result = await safariAction(state, "confirm");
+        if (result.confirmed) {
+          if (confirmPollTimer) {
+            clearInterval(confirmPollTimer);
+          }
+          elById("confirm-status-text").textContent = message("confirmDone");
+          setTimeout(() => void eigeneSeiteSchliessen(), 1200);
+        }
+      } catch {
+        error.textContent = message("safariUnavailable");
+        error.style.display = "block";
+      }
+    };
+    if (add) {
+      try {
+        await safariAction(state, "addEmail");
+        elById("confirm-sent-to").textContent = browser2.i18n.getMessage("confirmSentTo", email);
+        startResendCooldown(300);
+      } catch {
+        error.textContent = message("safariTarget");
+        error.style.display = "block";
+      }
+    }
+    confirmPollTimer = setInterval(() => void check(), 5e3);
+    await check();
   }
   function register(e) {
     e.preventDefault();
@@ -469,6 +672,15 @@
     const username = String(form.get("username")).toLowerCase().trim();
     const password = String(form.get("password"));
     const realEmail = String(form.get("email")).trim();
+    if (safariAvailable()) {
+      void registerSafari(opaqueClient, username, password, realEmail).catch((err) => {
+        registerError.textContent = err.message;
+        registerError.style.display = "block";
+        progress.style.display = "none";
+        cancelButton.disabled = false;
+      });
+      return;
+    }
     obtainCaptchaSession().then((gameSessionId) => {
       return opaqueClient.registerAccountV2(username, password, gameSessionId);
     }).then(() => {
@@ -602,6 +814,21 @@
     }
     const confirmError = elById("confirm-error");
     confirmError.style.display = "none";
+    if (safariAvailable()) {
+      if (!confirmState) {
+        return;
+      }
+      resendButton.disabled = true;
+      void safariAction(confirmState, "resend").then(() => {
+        elById("confirm-status-text").textContent = message("confirmResent");
+        startResendCooldown(300);
+      }).catch(() => {
+        resendButton.disabled = false;
+        confirmError.textContent = message("safariUnavailable");
+        confirmError.style.display = "block";
+      });
+      return;
+    }
     callWithReauth("resend_confirmation_email", { "email": confirmEmail }).then(() => {
       elById("confirm-status-text").textContent = browser2.i18n.getMessage("confirmResent");
       startResendCooldown(300);
@@ -618,6 +845,10 @@
   elById("btn-confirm-skip").addEventListener("click", () => {
     if (confirmPollTimer) {
       clearInterval(confirmPollTimer);
+    }
+    if (safariAvailable()) {
+      void eigeneSeiteSchliessen();
+      return;
     }
     currentSessionId().then((sessionId) => {
       loadDEAAndClose(sessionId);
@@ -737,6 +968,10 @@
   }
   function login(e) {
     e.preventDefault();
+    if (safariAvailable()) {
+      void browser2.runtime.openOptionsPage();
+      return;
+    }
     const loginButton = elById("btn-login");
     const cancelButton = elById("btn-login-cancel");
     const progress = elById("progress-login");
@@ -770,16 +1005,16 @@
   var INVALID_CREDENTIALS_ERROR_CODES = [3, 61];
   function showLoginError(error, loginError, progress, cancelButton, loginButton) {
     const errorCode = error.errorCode;
-    let message = error.message || String(error);
+    let message2 = error.message || String(error);
     if (typeof errorCode === "number" && INVALID_CREDENTIALS_ERROR_CODES.includes(errorCode)) {
-      message = browser2.i18n.getMessage("loginInvalidCredentials") || message;
+      message2 = browser2.i18n.getMessage("loginInvalidCredentials") || message2;
     }
-    loginError.textContent = message;
+    loginError.textContent = message2;
     loginError.style.display = "block";
     progress.style.display = "none";
     cancelButton.disabled = false;
     loginButton.disabled = false;
-    kiKnopfFuerMeldung(message);
+    kiKnopfFuerMeldung(message2);
   }
   function kiKnopfFuerMeldung(meldung) {
     const knopf = document.getElementById("login-ki-fragen");
@@ -1077,4 +1312,35 @@
   elById("register-password").addEventListener("input", updatePasswordStrengthLive);
   elById("register-toggle-pw").addEventListener("click", togglePasswordVisibility);
   elById("form-lost").addEventListener("submit", resetPassword);
+  if (safariAvailable()) {
+    elById("btn-show-login").onclick = () => {
+      void browser2.runtime.openOptionsPage();
+    };
+    elById("btn-register-cancel").onclick = () => {
+      void eigeneSeiteSchliessen();
+    };
+    const registerBtn = elById("btn-show-register");
+    registerBtn.disabled = true;
+    void safariChoice().then(async (state) => {
+      if (location.hash === "#confirm" && state.confirmation) {
+        await safariConfirm(state);
+        return;
+      }
+      if (state.configured) {
+        registerBtn.style.display = "none";
+        return;
+      }
+      if (state.mode === "manual") {
+        const warning = document.createElement("p");
+        warning.textContent = message("safariReplace");
+        elById("btn-register").before(warning);
+      }
+      registerBtn.disabled = false;
+      if (location.hash === "#register") {
+        registerBtn.click();
+      }
+    }).catch(() => {
+      registerBtn.textContent = message("safariUnavailable");
+    });
+  }
 })();
