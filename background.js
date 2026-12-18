@@ -62,11 +62,11 @@
   function nativePublicSuffix() {
     return browserApi?.publicSuffix;
   }
-  function nativeResolver(api2) {
+  function nativeResolver(api3) {
     return (url) => {
       const hostname = url.hostname;
       try {
-        return api2.getDomain(hostname) ?? hostname;
+        return api3.getDomain(hostname) ?? hostname;
       } catch {
         return hostname;
       }
@@ -83,13 +83,74 @@
   }
   function getOrgDomainResolver() {
     if (!resolverPromise) {
-      const api2 = nativePublicSuffix();
-      resolverPromise = api2 ? Promise.resolve(nativeResolver(api2)) : fallbackResolver().catch((error) => {
+      const api3 = nativePublicSuffix();
+      resolverPromise = api3 ? Promise.resolve(nativeResolver(api3)) : fallbackResolver().catch((error) => {
         resolverPromise = null;
         throw error;
       });
     }
     return resolverPromise;
+  }
+
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
+  var selectionKey = "safariAccount";
+  function safariAvailable() {
+    const runtime = api2().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  function choose(accounts, saved) {
+    const manual = saved === "manual";
+    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
+    return { accounts, selected, manual };
+  }
+  async function native(message) {
+    const response = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
+    const result = response;
+    if (!result || result.error) {
+      throw new Error(api2().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+    }
+    return result;
+  }
+  async function safariChoice() {
+    if (!safariAvailable()) {
+      return choose([], void 0);
+    }
+    try {
+      const [response, local] = await Promise.all([
+        native({ action: "accounts" }),
+        api2().storage.local.get(selectionKey)
+      ]);
+      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
+    } catch {
+      return choose([], void 0);
+    }
+  }
+  async function safariAccount() {
+    if (!safariAvailable()) {
+      return void 0;
+    }
+    const sync = await api2().storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) {
+      return void 0;
+    }
+    return (await safariChoice()).selected;
+  }
+  async function safariAddresses(a) {
+    const result = await native({ action: "addresses", id: a.id });
+    const pairs = [];
+    if (Array.isArray(result.addresses)) {
+      for (const entry of result.addresses) {
+        if (typeof entry.address === "string" && typeof entry.website === "string" && entry.website) {
+          pairs.push([entry.address, entry.website]);
+        }
+      }
+    }
+    return pairs;
   }
 
   // trashmail-addon/ts/session-codes.ts
@@ -144,6 +205,14 @@
     });
   } else {
     browser.runtime.onInstalled.addListener(() => {
+      if (safariAvailable()) {
+        void isLoggedIn().then((ready) => {
+          if (!ready) {
+            void browser.runtime.openOptionsPage();
+          }
+        });
+        return;
+      }
       browser.storage.sync.get("username").then((storage) => {
         if (!("username" in storage) || !storage["username"]) {
           browser.runtime.openOptionsPage();
@@ -170,7 +239,7 @@
   createContextMenu();
   async function isLoggedIn() {
     const sync = await browser.storage.sync.get(["username", "password"]);
-    return Boolean(sync.username && sync.password);
+    return Boolean(sync.username && sync.password) || Boolean(await safariAccount());
   }
   function openCenteredPopup(url, width, height) {
     seiteOeffnen(url, { width, height, bezug: "zuletzt-fokussiert" }).catch((err) => console.error("[Aionda Mail] Seite konnte nicht ge\xF6ffnet werden:", err));
@@ -190,6 +259,11 @@
   async function openCreateAddress(parentTab, frameId) {
     const ctx = { url: parentTab.url, windowId: parentTab.windowId, tabId: parentTab.id, frameId };
     if (!await isLoggedIn()) {
+      const choice = await safariChoice();
+      if (choice.accounts.length && !choice.manual) {
+        await browser.runtime.openOptionsPage();
+        return;
+      }
       const pending = { ...ctx, ts: Date.now() };
       await browser.storage.local.set({ "pending_create_address": pending });
       openCenteredPopup(browser.runtime.getURL("options/welcome.html"), 600, 720);
@@ -212,6 +286,14 @@
   contextMenus?.onClicked.addListener((event, parentTab) => {
     if (event.menuItemId === "paste-email") {
       openCreateAddress(parentTab, event.frameId || 0);
+    } else if (typeof event.menuItemId === "string" && event.menuItemId.startsWith("safari:")) {
+      const [, id, index] = event.menuItemId.split(":");
+      void safariAccount().then((app) => {
+        const item = menuAddresses?.entries[Number(index)];
+        if (app && app.id === id && menuAddresses?.id === id && item && parentTab?.id !== void 0) {
+          void browser.tabs.sendMessage(parentTab.id, item[0], { frameId: event.frameId });
+        }
+      });
     } else {
       browser.tabs.sendMessage(
         parentTab.id,
@@ -221,8 +303,14 @@
     }
   });
   var currentDomain = "";
+  var menuAddresses;
   var previousAddressMenus = [];
   browser.storage.onChanged.addListener((changes, area) => {
+    if ("safariAccount" in changes || safariAvailable() && area === "sync" && ("username" in changes || "password" in changes)) {
+      menuAddresses = void 0;
+      currentDomain = "";
+      void createContextMenu();
+    }
     if ("previous_addresses" in changes) {
       currentDomain = "*invalid*";
     }
@@ -245,6 +333,13 @@
         console.error("Error while parsing the URL:", tab.url, e);
         return;
       }
+      const app = safariAvailable() ? await safariAccount() : void 0;
+      if (!app || app.id !== menuAddresses?.id || menuAddresses.until < Date.now()) {
+        if (menuAddresses) {
+          currentDomain = "";
+        }
+        menuAddresses = void 0;
+      }
       if (domain === currentDomain) {
         return;
       }
@@ -266,6 +361,22 @@
           break;
         }
       }
+      if (app) {
+        const resolver = await getOrgDomainResolver();
+        const site = resolver(new URL(tab.url));
+        const entries = menuAddresses?.entries ?? await safariAddresses(app);
+        if (domain !== currentDomain || (await safariAccount())?.id !== app.id) {
+          return;
+        }
+        menuAddresses ?? (menuAddresses = { id: app.id, entries, until: Date.now() + 6e4 });
+        addresses = entries.filter(([, website]) => {
+          try {
+            return resolver(new URL(website)) === site;
+          } catch {
+            return false;
+          }
+        });
+      }
       for (const [email, urlValue] of addresses) {
         let url = urlValue;
         let urlDetail;
@@ -277,7 +388,7 @@
           continue;
         }
         const id = contextMenus.create({
-          id: email,
+          id: app && menuAddresses ? `safari:${app.id}:${menuAddresses.entries.findIndex(([value]) => value === email)}` : email,
           contexts: ["editable"],
           title: `${browser.i18n.getMessage("menuPastePrevious", email)} (${urlDetail})`
         });
@@ -411,6 +522,10 @@
       return;
     }
     if (message.action === "update_menu") {
+      if (menuAddresses) {
+        menuAddresses = void 0;
+        currentDomain = "";
+      }
       (async () => {
         try {
           if (message.tabId) {

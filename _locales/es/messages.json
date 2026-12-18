@@ -1,4 +1,7 @@
 {
+    "safariChoose": {"message": "Elegir cuenta"},
+    "safariManual": {"message": "Iniciar sesión con un token"},
+    "safariUnavailable": {"message": "Abre Aionda Mail e inténtalo de nuevo o inicia sesión con un token."},
     "invalidPersonalAccessToken": {"message": "Token de Acceso Personal no válido"},
     "errorSessionExpired": {"message": "Tu sesión ha caducado. Abre las opciones de la extensión e inicia sesión de nuevo."},
     "errorGenericServer": {"message": "El servidor devolvió un error. Abre las opciones de la extensión e inicia sesión de nuevo."},

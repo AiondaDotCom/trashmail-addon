@@ -124,7 +124,13 @@
             color: white;
             box-shadow: 0 2px 8px rgba(14, 116, 144, 0.3);
         }
-        .btn-primary:hover {
+        .btn:disabled {
+            cursor: default;
+            background: #e2e8f0;
+            color: #475569;
+            box-shadow: none;
+        }
+        .btn-primary:enabled:hover {
             transform: translateY(-1px);
             box-shadow: 0 4px 12px rgba(14, 116, 144, 0.4);
         }
@@ -160,6 +166,18 @@
             border-radius: 6px;
             color: #dc2626;
             font-size: 12px;
+        }
+        .safari-account {
+            min-height: 38px;
+            width: 100%;
+            min-width: 0;
+            max-width: 100%;
+            box-sizing: border-box;
+            padding: 8px;
+            margin-bottom: 8px;
+            font: inherit;
+            color-scheme: light dark;
+            border-radius: 8px;
         }
     </style>
     <!-- #26f94a61: nur auf iPhone/iPad wirksam (html.ios, gesetzt von translate.js) -->

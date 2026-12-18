@@ -1,5 +1,54 @@
 "use strict";
 (() => {
+  // trashmail-addon/ts/safari.ts
+  var api = () => globalThis.browser ?? chrome;
+  var selectionKey = "safariAccount";
+  function safariAvailable() {
+    const runtime = api().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  function choose(accounts, saved) {
+    const manual = saved === "manual";
+    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
+    return { accounts, selected, manual };
+  }
+  async function native(message) {
+    const response = await api().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
+    const result = response;
+    if (!result || result.error) {
+      throw new Error(api().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+    }
+    return result;
+  }
+  async function safariChoice() {
+    if (!safariAvailable()) {
+      return choose([], void 0);
+    }
+    try {
+      const [response, local] = await Promise.all([
+        native({ action: "accounts" }),
+        api().storage.local.get(selectionKey)
+      ]);
+      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
+    } catch {
+      return choose([], void 0);
+    }
+  }
+  async function safariAccount() {
+    if (!safariAvailable()) {
+      return void 0;
+    }
+    const sync = await api().storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) {
+      return void 0;
+    }
+    return (await safariChoice()).selected;
+  }
+
   // trashmail-addon/ts/api.ts
   var browser = globalThis.browser ?? chrome;
   var DEFAULT_API_URL = "https://mail.aionda.com";
@@ -313,6 +362,11 @@
     const username = sync.username;
     const password = sync.password;
     if (!username || !password) {
+      const app = await safariAccount();
+      if (app) {
+        await browser.tabs.create({ url: `https://${app.host}/?cmd=manager&lang=${lang}` });
+        return;
+      }
       throw new Error(browser.i18n.getMessage("errorSessionExpired") || 'Your session has expired. Please use "Switch login" to log in again.');
     }
     const baseUrl = await getApiBaseUrl();

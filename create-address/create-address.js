@@ -82,11 +82,11 @@
   function nativePublicSuffix() {
     return browserApi?.publicSuffix;
   }
-  function nativeResolver(api2) {
+  function nativeResolver(api3) {
     return (url) => {
       const hostname = url.hostname;
       try {
-        return api2.getDomain(hostname) ?? hostname;
+        return api3.getDomain(hostname) ?? hostname;
       } catch {
         return hostname;
       }
@@ -103,8 +103,8 @@
   }
   function getOrgDomainResolver() {
     if (!resolverPromise) {
-      const api2 = nativePublicSuffix();
-      resolverPromise = api2 ? Promise.resolve(nativeResolver(api2)) : fallbackResolver().catch((error) => {
+      const api3 = nativePublicSuffix();
+      resolverPromise = api3 ? Promise.resolve(nativeResolver(api3)) : fallbackResolver().catch((error) => {
         resolverPromise = null;
         throw error;
       });
@@ -182,6 +182,74 @@
     select.value = desired;
   }
 
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
+  var selectionKey = "safariAccount";
+  function safariAvailable() {
+    const runtime = api2().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  function choose(accounts, saved) {
+    const manual = saved === "manual";
+    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
+    return { accounts, selected, manual };
+  }
+  async function native(message) {
+    const response = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
+    const result = response;
+    if (!result || result.error) {
+      throw new Error(api2().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+    }
+    return result;
+  }
+  async function safariChoice() {
+    if (!safariAvailable()) {
+      return choose([], void 0);
+    }
+    try {
+      const [response, local] = await Promise.all([
+        native({ action: "accounts" }),
+        api2().storage.local.get(selectionKey)
+      ]);
+      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
+    } catch {
+      return choose([], void 0);
+    }
+  }
+  async function safariAccount() {
+    if (!safariAvailable()) {
+      return void 0;
+    }
+    const sync = await api2().storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) {
+      return void 0;
+    }
+    return (await safariChoice()).selected;
+  }
+  function strings(items) {
+    return Array.isArray(items) && items.every((item) => typeof item === "string");
+  }
+  async function safariDefaults(a) {
+    const result = await native({ action: "defaults", id: a.id });
+    if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
+      throw new Error(api2().i18n.getMessage("safariUnavailable"));
+    }
+    return { real_emails: result.emails, domains: result.domains };
+  }
+  async function safariCreate(a, data) {
+    if ((await safariAccount())?.id !== a.id) {
+      throw new Error(api2().i18n.getMessage("errorSessionExpired"));
+    }
+    const result = await native({ action: "create", id: a.id, data });
+    if (result.created !== true) {
+      throw new Error(api2().i18n.getMessage("safariUnavailable"));
+    }
+  }
+
   // trashmail-addon/ts/create-address/create-address.ts
   var browser = globalThis.browser ?? chrome;
   var lang = browser.i18n.getUILanguage().substring(0, 2);
@@ -246,7 +314,19 @@
     parentUrl = aufruf.get("url") ?? void 0;
   }
   var p1 = browser.storage.sync.get();
-  var p2 = browser.storage.local.get(["domains", "real_emails", "session_id"]);
+  var appAccount;
+  async function loadLocal() {
+    const sync = await p1;
+    if (safariAvailable() && !(sync.username && sync.password)) {
+      appAccount = await safariAccount();
+      if (!appAccount) {
+        throw new Error(browser.i18n.getMessage("errorSessionExpired"));
+      }
+      return safariDefaults(appAccount);
+    }
+    return browser.storage.local.get(["domains", "real_emails", "session_id"]);
+  }
+  var p2 = loadLocal();
   browser.runtime.onMessage.addListener((message) => {
     if (!Array.isArray(message)) {
       return;
@@ -309,6 +389,9 @@
     return result;
   }).then((result) => {
     const [sync, local] = result;
+    if (appAccount) {
+      return {};
+    }
     if (local.session_id) {
       console.log("[TrashMail] Using stored session_id");
       return { session_id: local.session_id };
@@ -327,6 +410,9 @@
     });
   });
   var refreshedLogin = loginDetails.then(async (login) => {
+    if (appAccount) {
+      return login;
+    }
     try {
       const refreshed = await refreshRealEmails(login.session_id);
       if (refreshed) {
@@ -340,6 +426,11 @@
   });
   void refreshedLogin.catch(() => void 0);
   loginDetails.catch((error) => {
+    if (safariAvailable()) {
+      const message = elById("error_msg");
+      message.textContent = browser.i18n.getMessage("safariUnavailable");
+      message.style.display = "block";
+    }
     console.warn("[TrashMail] Login for create-address failed:", error?.message ?? error);
   });
   async function addressManager() {
@@ -388,35 +479,41 @@
           "website": form.get("send") ? parentUrl : ""
         }
       };
-      try {
-        await callAPI(data, json);
-      } catch (err) {
-        if (isCreateDeaSessionError(err)) {
-          data.session_id = await reauthAndGetSession();
+      if (appAccount) {
+        await safariCreate(appAccount, json.data);
+      } else {
+        try {
           await callAPI(data, json);
-        } else {
-          throw err;
+        } catch (err) {
+          if (isCreateDeaSessionError(err)) {
+            data.session_id = await reauthAndGetSession();
+            await callAPI(data, json);
+          } else {
+            throw err;
+          }
         }
       }
       const address = [`${String(form.get("disposable_name"))}@${String(form.get("domain"))}`, parentUrl];
-      const [storage, orgDomain] = await Promise.all([
-        browser.storage.local.get("previous_addresses"),
-        getOrgDomainResolver()
-      ]);
-      const addresses = storage["previous_addresses"] || {};
-      let domain;
-      try {
-        domain = orgDomain(new URL(parentUrl));
-      } catch (e2) {
-        console.error("Ung\xFCltige URL:", parentUrl, e2);
-        domain = "mail.aionda.com";
+      if (!appAccount) {
+        const [storage, orgDomain] = await Promise.all([
+          browser.storage.local.get("previous_addresses"),
+          getOrgDomainResolver()
+        ]);
+        const addresses = storage["previous_addresses"] || {};
+        let domain;
+        try {
+          domain = orgDomain(new URL(parentUrl));
+        } catch (e2) {
+          console.error("Ung\xFCltige URL:", parentUrl, e2);
+          domain = "mail.aionda.com";
+        }
+        if (domain in addresses) {
+          addresses[domain].push(address);
+        } else {
+          addresses[domain] = [address];
+        }
+        await browser.storage.local.set({ "previous_addresses": addresses });
       }
-      if (domain in addresses) {
-        addresses[domain].push(address);
-      } else {
-        addresses[domain] = [address];
-      }
-      await browser.storage.local.set({ "previous_addresses": addresses });
       let pasted = true;
       try {
         const antwort = await browser.tabs.sendMessage(tabId, address[0], { "frameId": frameId });

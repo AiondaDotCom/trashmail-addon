@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installBrowserMock, type BrowserMock } from "../helpers/browser-mock";
+import { loadHtmlBody, resetDocumentListeners, stubCommonGlobals, stubWindowNavigation, tick } from "./_helpers";
+import { choose, safariAccount, safariCreate, safariDefaults, selectSafari } from "../../ts/safari";
+
+const first = { id: "one", name: "Anne", host: "mail.aionda.com" };
+const second = { id: "two", name: "Bert", host: "dev.mail.aionda.com" };
+let mock: BrowserMock;
+let accounts: typeof first[];
+const send = vi.fn(async (_app: string, request: {action: string}) => {
+    switch (request.action) {
+        case "accounts": return { accounts };
+        case "defaults": return { emails: ["test@dev.mail.aionda.com"], domains: ["dev.mail.aionda.com"] };
+        case "create": return { created: true };
+        default: throw new Error();
+    }
+});
+
+describe("Safari App-Anmeldung #c204188e", () => {
+    beforeEach(() => {
+        vi.resetModules();
+        resetDocumentListeners();
+        mock = installBrowserMock();
+        send.mockClear();
+        accounts = [first];
+        Object.assign(mock.runtime, {
+            getURL: (path: string) => "safari-web-extension://app/" + path,
+            getManifest: () => ({ permissions: ["nativeMessaging"] }),
+            sendNativeMessage: send,
+        });
+        stubCommonGlobals();
+        stubWindowNavigation();
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it("uses the only account without writing credentials", async () => {
+        expect(await safariAccount()).toEqual(first);
+        expect(mock.storage.sync.data.size).toBe(0);
+        expect(mock.storage.local.data.size).toBe(0);
+    });
+    it("shows a choice and never guesses after revocation", async () => {
+        expect(choose([first, second], undefined).selected).toBeUndefined();
+        expect(choose([first, second], second.id).selected).toEqual(second);
+        expect(choose([first], second.id).selected).toBeUndefined();
+        accounts = [first, second];
+        loadHtmlBody("popup/popup.html");
+        await import("../../ts/popup/popup");
+        await tick();
+        const select = document.querySelector("select")!;
+        expect(Array.from(select.options, o => o.value)).toEqual(["", "one", "two", "manual"]);
+        expect((document.querySelector("#btn-create-address") as HTMLButtonElement).disabled).toBe(true);
+    });
+    it("keeps the existing login button with no configured app", async () => {
+        accounts = [];
+        loadHtmlBody("popup/popup.html");
+        await import("../../ts/popup/popup");
+        await tick();
+        expect(document.querySelector("select")).toBeNull();
+        expect(document.querySelector("#btn-address-manager span:last-child")?.hasAttribute("data-i18n")).toBe(false);
+        expect(document.querySelector("#btn-address-manager")?.textContent).toContain("popupLoginButton");
+    });
+    it("allows explicit manual selection", async () => {
+        await selectSafari("manual");
+        expect(await safariAccount()).toBeUndefined();
+    });
+    it("keeps a configured PAT private and preferred", async () => {
+        await mock.storage.sync.set({ username: "test", password: "tmpat_test" });
+        expect(await safariAccount()).toBeUndefined();
+        expect(send).not.toHaveBeenCalled();
+    });
+    it("never sends native messages on Chrome", async () => {
+        mock.runtime.getURL = () => "chrome-extension://app/";
+        expect(await safariAccount()).toBeUndefined();
+        expect(send).not.toHaveBeenCalled();
+    });
+    it("keeps manual access when native messaging fails", async () => {
+        send.mockRejectedValueOnce(new Error());
+        expect(await safariAccount()).toBeUndefined();
+    });
+    it("rejects malformed defaults", async () => {
+        send.mockResolvedValueOnce({ emails: [], domains: [] });
+        await expect(safariDefaults(first)).rejects.toThrow();
+    });
+    it("blocks an open form if the app signed out", async () => {
+        accounts = [];
+        await expect(safariCreate(first, {})).rejects.toThrow();
+        expect(send.mock.calls.map(([, request]) => request.action)).toEqual(["accounts"]);
+    });
+    it("creates through the app and never stores the session or the address", async () => {
+        loadHtmlBody("create-address/create-address.html");
+        const globals = stubCommonGlobals();
+        await import("../../ts/create-address/mailfaker");
+        await import("../../ts/create-address/create-address");
+        await tick();
+        mock.runtime.onMessage.trigger(["https://shop.test/", 7, 42, 0] as never);
+        (document.getElementById("disposable-name") as HTMLInputElement).value = "safari";
+        document.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        await tick(8);
+        expect(send).toHaveBeenCalledWith("com.aionda.iOS-MainApp", {
+            action: "create", id: "one", data: expect.objectContaining({disposable_name: "safari", disposable_domain: "dev.mail.aionda.com"}),
+        });
+        expect(globals.callAPI).not.toHaveBeenCalled();
+        expect(mock.tabs.sentMessages).toContainEqual({ tabId: 42, message: "safari@dev.mail.aionda.com" });
+        expect(mock.storage.local.data.has("session_id")).toBe(false);
+        expect(mock.storage.local.data.has("previous_addresses")).toBe(false);
+    });
+});

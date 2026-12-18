@@ -160,6 +160,86 @@
     select.value = desired;
   }
 
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
+  var selectionKey = "safariAccount";
+  function safariAvailable() {
+    const runtime = api2().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  function choose(accounts, saved) {
+    const manual = saved === "manual";
+    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
+    return { accounts, selected, manual };
+  }
+  async function native(message) {
+    const response = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
+    const result = response;
+    if (!result || result.error) {
+      throw new Error(api2().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+    }
+    return result;
+  }
+  async function safariChoice() {
+    if (!safariAvailable()) {
+      return choose([], void 0);
+    }
+    try {
+      const [response, local] = await Promise.all([
+        native({ action: "accounts" }),
+        api2().storage.local.get(selectionKey)
+      ]);
+      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
+    } catch {
+      return choose([], void 0);
+    }
+  }
+  async function selectSafari(id) {
+    await api2().storage.local.set({ [selectionKey]: id });
+  }
+  function showAccounts(choice, before, manual) {
+    if (!choice.accounts.length) {
+      return;
+    }
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", api2().i18n.getMessage("optionsCurrentAccount"));
+    select.className = "safari-account";
+    if (!choice.selected && !choice.manual) {
+      const prompt = new Option(api2().i18n.getMessage("safariChoose"), "");
+      prompt.disabled = true;
+      select.add(prompt);
+    }
+    for (const a of choice.accounts) {
+      const label = a.host === "mail.aionda.com" && choice.accounts.length === 1 ? a.name : `${a.name} \xB7 ${a.host}`;
+      select.add(new Option(label, a.id));
+    }
+    select.add(new Option(api2().i18n.getMessage("safariManual"), "manual"));
+    select.value = choice.selected?.id ?? (choice.manual ? "manual" : "");
+    select.addEventListener("change", async () => {
+      await selectSafari(select.value);
+      if (select.value === "manual") {
+        manual();
+      } else {
+        window.location.reload();
+      }
+    });
+    before.before(select);
+  }
+  function strings(items) {
+    return Array.isArray(items) && items.every((item) => typeof item === "string");
+  }
+  async function safariDefaults(a) {
+    const result = await native({ action: "defaults", id: a.id });
+    if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
+      throw new Error(api2().i18n.getMessage("safariUnavailable"));
+    }
+    return { real_emails: result.emails, domains: result.domains };
+  }
+
   // trashmail-addon/ts/options/options.ts
   var browser2 = globalThis.browser ?? chrome;
   function elById(id) {
@@ -169,12 +249,17 @@
     }
     return el;
   }
+  var appLogin = false;
   elById("btn-switch-login").onclick = function() {
     seiteOeffnen(browser2.runtime.getURL("options/welcome.html"), { width: 600, height: 720, bezug: "aktuell" }).then((welcome) => {
       beimSchliessen(welcome, () => window.location.reload());
     }).catch((err) => console.error("[Aionda Mail] Anmeldung konnte nicht ge\xF6ffnet werden:", err));
   };
   function logout() {
+    if (appLogin) {
+      void selectSafari("manual").then(() => window.location.reload());
+      return;
+    }
     browser2.storage.local.get(["session_id"]).then((local) => {
       const sessionId = local["session_id"];
       const requests = [];
@@ -249,7 +334,26 @@
     }
     const p1 = browser2.storage.sync.get();
     const p2 = browser2.storage.local.get(["real_emails", "domains"]);
-    Promise.all([p1, p2]).then(setCurrentOptions).then(async () => {
+    Promise.all([p1, p2]).then(async ([sync, local]) => {
+      if (!sync.username || !sync.password) {
+        const choice = await safariChoice();
+        const button = elById("btn-switch-login");
+        showAccounts(choice, button.closest(".account-row") ?? button, () => button.click());
+        if (choice.selected) {
+          appLogin = true;
+          const current = { ...sync, username: choice.selected.name };
+          const defaults = await safariDefaults(choice.selected).catch(() => {
+            elById("error_msg").textContent = browser2.i18n.getMessage("safariUnavailable");
+            elById("error_msg").style.display = "block";
+            return {};
+          });
+          setCurrentOptions([current, defaults]);
+          button.hidden = true;
+          elById("username").hidden = true;
+          return;
+        }
+      }
+      setCurrentOptions([sync, local]);
       const refreshed = await refreshRealEmails();
       if (refreshed) {
         updateEmailSelect(elById("default_email"), refreshed);

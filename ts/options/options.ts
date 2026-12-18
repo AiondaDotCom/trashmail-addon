@@ -3,6 +3,7 @@
 import { beimSchliessen, seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails, updateEmailSelect } from "../real-emails";
+import { safariChoice, safariDefaults, selectSafari, showAccounts } from "../safari";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -38,6 +39,8 @@ function elById<T extends HTMLElement = HTMLElement>(id: string): T {
     return el as T;
 }
 
+let appLogin = false;
+
 // Open welcome screen on switch login button.
 // Zentriert über dem Browserfenster öffnen (sonst landet das Popup oben links).
 // #26f94a61: Ohne Fenster-API (iOS) als Tab; neu geladen wird, sobald er zugeht.
@@ -54,6 +57,10 @@ elById("btn-switch-login").onclick = function () {
  * laedt die Seite neu (zeigt dann "Nicht angemeldet" + "Anmelden").
  */
 function logout() {
+    if (appLogin) {
+        void selectSafari("manual").then(() => window.location.reload());
+        return;
+    }
     browser.storage.local.get(["session_id"]).then((local) => {
         const sessionId = (local as LocalStorage)["session_id"];
         const requests: Promise<unknown>[] = [];
@@ -140,7 +147,27 @@ function restoreOptions() {
 
     const p1 = browser.storage.sync.get();
     const p2 = browser.storage.local.get(["real_emails", "domains"]);
-    Promise.all([p1, p2]).then(setCurrentOptions).then(async () => {
+    Promise.all([p1, p2]).then(async ([sync, local]) => {
+        if (!sync.username || !sync.password) {
+            const choice = await safariChoice();
+            const button = elById("btn-switch-login");
+            showAccounts(choice, button.closest(".account-row") ?? button, () => button.click());
+            if (choice.selected) {
+                appLogin = true;
+                const current = { ...sync, username: choice.selected.name };
+                const defaults = await safariDefaults(choice.selected).catch(() => {
+                    elById("error_msg").textContent = browser.i18n.getMessage("safariUnavailable");
+                    elById("error_msg").style.display = "block";
+                    return {};
+                });
+                setCurrentOptions([current, defaults]);
+                // Der Wähler bietet bereits den Weg zur manuellen Anmeldung.
+                button.hidden = true;
+                elById("username").hidden = true;
+                return;
+            }
+        }
+        setCurrentOptions([sync, local]);
         const refreshed = await refreshRealEmails();
         if (refreshed) { updateEmailSelect(elById<HTMLSelectElement>("default_email"), refreshed); }
     }).catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error));

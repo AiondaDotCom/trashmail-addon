@@ -1,4 +1,7 @@
 {
+    "safariChoose": {"message": "Choisir un compte"},
+    "safariManual": {"message": "Se connecter avec un jeton"},
+    "safariUnavailable": {"message": "Ouvre Aionda Mail et réessaie ou connecte-toi avec un jeton."},
     "invalidPersonalAccessToken": {"message": "Personal Access Token invalide"},
     "errorSessionExpired": {"message": "Votre session a expiré. Veuillez ouvrir les options de l'extension et vous reconnecter."},
     "errorGenericServer": {"message": "Le serveur a renvoyé une erreur. Veuillez ouvrir les options de l'extension et vous reconnecter."},

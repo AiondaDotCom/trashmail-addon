@@ -1,3 +1,4 @@
+import { safariAccount } from "./safari";
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
 
@@ -524,6 +525,12 @@ async function openAddressManagerAuthenticated(): Promise<void> {
     const username = sync.username;
     const password = sync.password;
     if (!username || !password) {
+        // Die Website hat ihre eigene Anmeldung. Kein Übertragen der App-Sitzung.
+        const app = await safariAccount();
+        if (app) {
+            await browser.tabs.create({ url: `https://${app.host}/?cmd=manager&lang=${lang}` });
+            return;
+        }
         throw new Error(browser.i18n.getMessage("errorSessionExpired") ||
             "Your session has expired. Please use \"Switch login\" to log in again.");
     }

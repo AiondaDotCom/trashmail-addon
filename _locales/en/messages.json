@@ -1,4 +1,7 @@
 {
+    "safariChoose": {"message": "Choose an account"},
+    "safariManual": {"message": "Sign in manually with a token"},
+    "safariUnavailable": {"message": "Open Aionda Mail and try again or sign in with a token."},
     "invalidPersonalAccessToken": {"message": "Invalid Personal Access Token"},
     "errorSessionExpired": {"message": "Your session has expired. Please open the extension options and log in again."},
     "errorGenericServer": {"message": "The server returned an error. Please open the extension options and log in again."},

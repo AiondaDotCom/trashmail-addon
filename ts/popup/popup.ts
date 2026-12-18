@@ -3,6 +3,7 @@
 import { seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails } from "../real-emails";
+import { safariAccount, safariChoice, showAccounts } from "../safari";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -311,7 +312,7 @@ window.addEventListener("message", (event: MessageEvent) => {
 
 async function isLoggedIn(): Promise<boolean> {
     const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
-    return Boolean(sync.username && sync.password);
+    return Boolean(sync.username && sync.password) || Boolean(await safariAccount());
 }
 
 async function addressManager() {
@@ -342,9 +343,21 @@ async function addressManager() {
 
 /** Popup an den Login-Zustand anpassen: abgemeldet wird der Haupt-Button zum Anmelde-Button. */
 async function updateLoginStateUI() {
-    if (!(await isLoggedIn())) {
+    const sync = await browser.storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) { return; }
+    const choice = await safariChoice();
+    const create = elById<HTMLButtonElement>("btn-create-address");
+    const manager = elById<HTMLButtonElement>("btn-address-manager");
+    showAccounts(choice, create, openLoginWindow);
+    if (choice.accounts.length && !choice.selected && !choice.manual) {
+        create.disabled = true;
+        manager.disabled = true;
+        return;
+    }
+    if (!choice.selected) {
         const label = elById("btn-address-manager").querySelector("span:last-child");
         if (label) {
+            label.removeAttribute("data-i18n");
             label.textContent = browser.i18n.getMessage("popupLoginButton");
         }
     }

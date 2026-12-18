@@ -132,6 +132,86 @@
     return { emails: raw, defaultEmail, sessionId: session };
   }
 
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
+  var selectionKey = "safariAccount";
+  function safariAvailable() {
+    const runtime = api2().runtime;
+    return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
+  }
+  function account(value) {
+    const a = value;
+    return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
+  }
+  function choose(accounts, saved) {
+    const manual = saved === "manual";
+    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
+    return { accounts, selected, manual };
+  }
+  async function native(message) {
+    const response = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
+    const result = response;
+    if (!result || result.error) {
+      throw new Error(api2().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+    }
+    return result;
+  }
+  async function safariChoice() {
+    if (!safariAvailable()) {
+      return choose([], void 0);
+    }
+    try {
+      const [response, local] = await Promise.all([
+        native({ action: "accounts" }),
+        api2().storage.local.get(selectionKey)
+      ]);
+      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
+    } catch {
+      return choose([], void 0);
+    }
+  }
+  async function safariAccount() {
+    if (!safariAvailable()) {
+      return void 0;
+    }
+    const sync = await api2().storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) {
+      return void 0;
+    }
+    return (await safariChoice()).selected;
+  }
+  async function selectSafari(id) {
+    await api2().storage.local.set({ [selectionKey]: id });
+  }
+  function showAccounts(choice, before, manual) {
+    if (!choice.accounts.length) {
+      return;
+    }
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", api2().i18n.getMessage("optionsCurrentAccount"));
+    select.className = "safari-account";
+    if (!choice.selected && !choice.manual) {
+      const prompt = new Option(api2().i18n.getMessage("safariChoose"), "");
+      prompt.disabled = true;
+      select.add(prompt);
+    }
+    for (const a of choice.accounts) {
+      const label = a.host === "mail.aionda.com" && choice.accounts.length === 1 ? a.name : `${a.name} \xB7 ${a.host}`;
+      select.add(new Option(label, a.id));
+    }
+    select.add(new Option(api2().i18n.getMessage("safariManual"), "manual"));
+    select.value = choice.selected?.id ?? (choice.manual ? "manual" : "");
+    select.addEventListener("change", async () => {
+      await selectSafari(select.value);
+      if (select.value === "manual") {
+        manual();
+      } else {
+        window.location.reload();
+      }
+    });
+    before.before(select);
+  }
+
   // trashmail-addon/ts/popup/popup.ts
   var browser2 = globalThis.browser ?? chrome;
   function elById(id) {
@@ -339,7 +419,7 @@
   });
   async function isLoggedIn() {
     const sync = await browser2.storage.sync.get(["username", "password"]);
-    return Boolean(sync.username && sync.password);
+    return Boolean(sync.username && sync.password) || Boolean(await safariAccount());
   }
   async function addressManager() {
     if (!await isLoggedIn()) {
@@ -359,9 +439,23 @@
     }
   }
   async function updateLoginStateUI() {
-    if (!await isLoggedIn()) {
+    const sync = await browser2.storage.sync.get(["username", "password"]);
+    if (sync.username && sync.password) {
+      return;
+    }
+    const choice = await safariChoice();
+    const create = elById("btn-create-address");
+    const manager = elById("btn-address-manager");
+    showAccounts(choice, create, openLoginWindow);
+    if (choice.accounts.length && !choice.selected && !choice.manual) {
+      create.disabled = true;
+      manager.disabled = true;
+      return;
+    }
+    if (!choice.selected) {
       const label = elById("btn-address-manager").querySelector("span:last-child");
       if (label) {
+        label.removeAttribute("data-i18n");
         label.textContent = browser2.i18n.getMessage("popupLoginButton");
       }
     }

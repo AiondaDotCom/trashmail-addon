@@ -1,4 +1,7 @@
 {
+    "safariChoose": {"message": "Escolher conta"},
+    "safariManual": {"message": "Entrar com um token"},
+    "safariUnavailable": {"message": "Abra o Aionda Mail e tente novamente ou entre com um token."},
     "invalidPersonalAccessToken": {"message": "Token de Acesso Pessoal inválido"},
     "errorAddressNotPasted": {"message": "O endereço $ADDRESS$ foi criado, mas não foi possível inseri-lo no formulário. Copie-o manualmente.", "placeholders": {"address": {"content": "$1"}}},
     "extensionName": {"message": "Aionda Mail (TrashMail): Email temporário"},
