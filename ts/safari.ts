@@ -1,20 +1,24 @@
-// #c204188e - nur aus Erweiterungsseiten und dem Hintergrund aufrufen.
-// Im lokalen Browserprofil liegt ausschließlich die Auswahl, kein Anmeldemittel.
+// #38abb67f. SafariServices liefert die Profilkennung. Die Erweiterungsseiten
+// erhalten nur den öffentlichen Zustand und eine Bindung an dessen Stand.
 const api = (): typeof chrome => (globalThis as { browser?: typeof chrome }).browser ?? chrome;
-const selectionKey = "safariAccount";
-
 export interface SafariAccount {
     id: string;
     name: string;
     host: string;
+    revision?: string;
 }
-
-interface Choice {
-    accounts: SafariAccount[];
+export interface SafariState {
+    revision: string;
+    mode: "auto" | "manual" | "off" | "unknown";
     selected?: SafariAccount;
-    manual: boolean;
+    app?: SafariAccount;
+    configured: boolean;
+    temporary: boolean;
+    rejected: boolean;
+    pending?: string;
+    confirmation: boolean;
+    cleanup: boolean;
 }
-
 export function safariAvailable(): boolean {
     const runtime = api().runtime;
     return typeof runtime.sendNativeMessage === "function" &&
@@ -28,90 +32,105 @@ function account(value: unknown): value is SafariAccount {
         (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
 }
 
-export function choose(accounts: SafariAccount[], saved: unknown): Choice {
-    const manual = saved === "manual";
-    const selected = manual ? undefined : accounts.find(a => a.id === saved) ??
-        (accounts.length === 1 && !saved ? accounts[0] : undefined);
-    return { accounts, selected, manual };
-}
-
-async function native(message: object): Promise<Record<string, unknown>> {
-    const response: unknown = await api().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
-    const result = response as Record<string, unknown> | null;
+export const message = (key: string) => api().i18n.getMessage(key);
+const reasons: Record<string, string> = {
+    token: "safariRejected", signedOut: "errorSessionExpired", changed: "safariChanged",
+    storage: "safariStorage", pending: "safariPending", invalid: "safariTarget",
+    "12": "safariTaken", "24": "safariTaken", "27": "safariLimit", "29": "safariLimit",
+    "73": "safariVault", "147": "safariTarget",
+};
+async function native(payload: object): Promise<Record<string, unknown>> {
+    let result: Record<string, unknown> | null;
+    try {
+        result = await api().runtime.sendNativeMessage("com.aionda.iOS-MainApp", payload);
+    } catch { throw new Error(message("safariUnavailable")); }
     if (!result || result.error) {
-        throw new Error(api().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+        throw new Error(message(reasons[String(result?.code ?? result?.error)] ?? "safariUnavailable"));
     }
     return result;
 }
 
-export async function safariChoice(): Promise<Choice> {
-    if (!safariAvailable()) { return choose([], undefined); }
-    try {
-        const [response, local] = await Promise.all([
-            native({ action: "accounts" }), api().storage.local.get(selectionKey),
-        ]);
-        return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
-    } catch {
-        // Auch ältere App-Versionen ohne Nachrichtenweg müssen PATs weiter annehmen.
-        return choose([], undefined);
+const legacyKeys = ["session_id", "real_emails", "domains", "previous_addresses",
+    "is_opaque_account", "pending_create_address", "safariAccount"];
+export async function safariChoice(): Promise<SafariState> {
+    const storage = api().storage;
+    const local = await storage.local.get(["safariAccount", "safariMigrated"]);
+    const migrating = local.safariMigrated !== true;
+    const old = migrating ? await storage.sync.get(["username", "password"]) : {};
+    const valid = typeof old.username === "string" && Boolean(old.username) &&
+        typeof old.password === "string" && old.password.startsWith("tmpat_");
+    const result = await native({ action: "accounts", ...(migrating ? {
+        manual: local.safariAccount === "manual",
+        invalid: !valid && Boolean(old.username || old.password),
+        ...(valid ? { username: old.username, pat: old.password } : {}),
+    } : {}) });
+    const revision = result.revision;
+    const mode = result.mode;
+    if (typeof revision !== "string" || !["auto", "manual", "off", "unknown"].includes(String(mode))) {
+        throw new Error(message("safariUnavailable"));
     }
+    let cleanup = false;
+    if (migrating && mode !== "unknown") {
+        try {
+            // Der native Import ist bereits dauerhaft. Keine neueren Daten löschen.
+            const current = await storage.sync.get(["username", "password"]);
+            if (current.username === old.username && current.password === old.password) {
+                if (old.username || old.password) { await storage.sync.remove(["username", "password"]); }
+                await storage.local.remove(legacyKeys);
+                await storage.local.set({ safariMigrated: true });
+            } else { cleanup = true; }
+        } catch { cleanup = true; }
+    }
+    const selected = Array.isArray(result.accounts) && result.accounts.length === 1 &&
+        account(result.accounts[0]) ? { ...result.accounts[0], revision } : undefined;
+    return { selected, revision, mode: mode as SafariState["mode"], cleanup,
+        app: account(result.app) ? result.app : undefined, configured: result.configured === true,
+        temporary: result.temporary === true, rejected: result.rejected === true,
+        confirmation: result.confirmation === true, pending: typeof result.pending === "string" ? result.pending : undefined };
 }
 
 export async function safariAccount(): Promise<SafariAccount | undefined> {
     if (!safariAvailable()) { return undefined; }
-    const sync = await api().storage.sync.get(["username", "password"]);
-    if (sync.username && sync.password) { return undefined; }
     return (await safariChoice()).selected;
 }
 
-export async function selectSafari(id: string): Promise<void> {
-    await api().storage.local.set({ [selectionKey]: id });
+export async function safariAction(state: SafariState, action: string, data: object = {}) {
+    const result = await native({ ...data, action, revision: state.revision,
+        ...(state.selected ? { id: state.selected.id } : {}),
+        ...(state.pending ? { pending: state.pending } : {}) });
+    if (["manual", "register", "connect", "disconnect"].includes(action)) {
+        await api().storage.local.set({ safariChanged: Date.now() }).catch(() => undefined);
+    }
+    return result;
 }
 
-export function showAccounts(choice: Choice, before: HTMLElement, manual: () => void): void {
-    if (!choice.accounts.length) { return; }
-    const select = document.createElement("select");
-    select.setAttribute("aria-label", api().i18n.getMessage("optionsCurrentAccount"));
-    select.className = "safari-account";
-    if (!choice.selected && !choice.manual) {
-        const prompt = new Option(api().i18n.getMessage("safariChoose"), "");
-        prompt.disabled = true;
-        select.add(prompt);
-    }
-    for (const a of choice.accounts) {
-        const label = a.host === "mail.aionda.com" && choice.accounts.length === 1 ? a.name : `${a.name} · ${a.host}`;
-        select.add(new Option(label, a.id));
-    }
-    select.add(new Option(api().i18n.getMessage("safariManual"), "manual"));
-    select.value = choice.selected?.id ?? (choice.manual ? "manual" : "");
-    select.addEventListener("change", async () => {
-        await selectSafari(select.value);
-        if (select.value === "manual") { manual(); }
-        else { window.location.reload(); }
-    });
-    before.before(select);
-}
-
-function strings(items: unknown): items is string[] {
-    return Array.isArray(items) && items.every(item => typeof item === "string");
+export function safariStatus(state: SafariState): string {
+    if (state.rejected) { return message("safariRejected"); }
+    if (state.mode === "unknown") { return message("safariUnknown"); }
+    if (state.mode === "off") { return message("optionsNotLoggedIn"); }
+    const mode = message(state.temporary ? "safariTemporary" : state.mode === "manual" ? "safariToken" : "safariAuto");
+    if (!state.selected) { return `${mode} · ${message(state.configured ? "safariWait" : "optionsNotLoggedIn")}`; }
+    return `${mode} · ${state.selected.name}${state.selected.host === "mail.aionda.com" ? "" : ` · ${state.selected.host}`}`;
 }
 
 export async function safariDefaults(a: SafariAccount) {
-    const result = await native({ action: "defaults", id: a.id });
+    const result = await native({ action: "defaults", id: a.id, revision: a.revision });
+    const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
     if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
-        throw new Error(api().i18n.getMessage("safariUnavailable"));
+        throw new Error(message("safariUnavailable"));
     }
     return { real_emails: result.emails, domains: result.domains };
 }
 
 export async function safariCreate(a: SafariAccount, data: object): Promise<void> {
-    if ((await safariAccount())?.id !== a.id) { throw new Error(api().i18n.getMessage("errorSessionExpired")); }
-    const result = await native({ action: "create", id: a.id, data });
-    if (result.created !== true) { throw new Error(api().i18n.getMessage("safariUnavailable")); }
+    const now = await safariAccount();
+    if (!now || now.id !== a.id || now.revision !== a.revision) { throw new Error(message("safariChanged")); }
+    const result = await native({ action: "create", id: a.id, revision: a.revision, data });
+    if (result.created !== true) { throw new Error(message("safariPending")); }
 }
 
 export async function safariAddresses(a: SafariAccount): Promise<[string, string][]> {
-    const result = await native({ action: "addresses", id: a.id });
+    const result = await native({ action: "addresses", id: a.id, revision: a.revision });
     const pairs: [string, string][] = [];
     if (Array.isArray(result.addresses)) {
         for (const entry of result.addresses as { address?: unknown; website?: unknown }[]) {

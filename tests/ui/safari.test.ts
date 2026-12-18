@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installBrowserMock, type BrowserMock } from "../helpers/browser-mock";
 import { loadHtmlBody, resetDocumentListeners, stubCommonGlobals, stubWindowNavigation, tick } from "./_helpers";
-import { choose, safariAccount, safariCreate, safariDefaults, selectSafari } from "../../ts/safari";
+import { safariChoice, safariAccount, safariCreate, safariDefaults, safariAction } from "../../ts/safari";
 
 const first = { id: "one", name: "Anne", host: "mail.aionda.com" };
 const second = { id: "two", name: "Bert", host: "dev.mail.aionda.com" };
 let mock: BrowserMock;
 let accounts: typeof first[];
+let mode = "auto";
+let revision = "r1";
 const send = vi.fn(async (_app: string, request: {action: string}) => {
     switch (request.action) {
-        case "accounts": return { accounts };
+        case "accounts": return { accounts: mode === "off" ? [] : accounts, revision, mode, app: accounts[0] };
+        case "disconnect": mode = "off"; return {};
+        case "connect": mode = "auto"; return {};
         case "defaults": return { emails: ["test@dev.mail.aionda.com"], domains: ["dev.mail.aionda.com"] };
         case "create": return { created: true };
         default: throw new Error();
@@ -23,6 +27,8 @@ describe("Safari App-Anmeldung #c204188e", () => {
         mock = installBrowserMock();
         send.mockClear();
         accounts = [first];
+        mode = "auto";
+        revision = "r1";
         Object.assign(mock.runtime, {
             getURL: (path: string) => "safari-web-extension://app/" + path,
             getManifest: () => ({ permissions: ["nativeMessaging"] }),
@@ -37,21 +43,21 @@ describe("Safari App-Anmeldung #c204188e", () => {
     });
 
     it("uses the only account without writing credentials", async () => {
-        expect(await safariAccount()).toEqual(first);
+        expect(await safariAccount()).toEqual({ ...first, revision });
         expect(mock.storage.sync.data.size).toBe(0);
-        expect(mock.storage.local.data.size).toBe(0);
+        expect([...mock.storage.local.data.keys()]).toEqual(["safariMigrated"]);
     });
-    it("shows a choice and never guesses after revocation", async () => {
-        expect(choose([first, second], undefined).selected).toBeUndefined();
-        expect(choose([first, second], second.id).selected).toEqual(second);
-        expect(choose([first], second.id).selected).toBeUndefined();
-        accounts = [first, second];
+    it("follows the active app without showing a selector or guessing between accounts", async () => {
+        await mock.storage.local.set({safariAccount: "old-selection"});
         loadHtmlBody("popup/popup.html");
         await import("../../ts/popup/popup");
         await tick();
-        const select = document.querySelector("select")!;
-        expect(Array.from(select.options, o => o.value)).toEqual(["", "one", "two", "manual"]);
-        expect((document.querySelector("#btn-create-address") as HTMLButtonElement).disabled).toBe(true);
+        expect(document.querySelector("select")).toBeNull();
+        expect(document.querySelector("#safari-state")?.textContent).toContain(first.name);
+        accounts = [second];
+        expect((await safariAccount())?.id).toBe(second.id);
+        accounts = [first, second];
+        expect(await safariAccount()).toBeUndefined();
     });
     it("keeps the existing login button with no configured app", async () => {
         accounts = [];
@@ -62,23 +68,37 @@ describe("Safari App-Anmeldung #c204188e", () => {
         expect(document.querySelector("#btn-address-manager span:last-child")?.hasAttribute("data-i18n")).toBe(false);
         expect(document.querySelector("#btn-address-manager")?.textContent).toContain("popupLoginButton");
     });
-    it("allows explicit manual selection", async () => {
-        await selectSafari("manual");
+    it("respects disconnect across app changes until explicitly reconnected", async () => {
+        await safariAction(await safariChoice(), "disconnect");
+        accounts = [second];
         expect(await safariAccount()).toBeUndefined();
+        await safariAction(await safariChoice(), "connect");
+        expect((await safariAccount())?.id).toBe(second.id);
     });
-    it("keeps a configured PAT private and preferred", async () => {
+    it("migrates a PAT once and drops the legacy data after native storage succeeds", async () => {
         await mock.storage.sync.set({ username: "test", password: "tmpat_test" });
-        expect(await safariAccount()).toBeUndefined();
-        expect(send).not.toHaveBeenCalled();
+        await safariChoice();
+        expect(send.mock.calls[0][1]).toMatchObject({username: "test", pat: "tmpat_test"});
+        expect(mock.storage.sync.data.has("password")).toBe(false);
+        await safariChoice();
+        expect(send.mock.calls[1][1]).toEqual({action:"accounts"});
+    });
+    it("refuses stale forms even on the same account", async () => {
+        const account = await safariAccount();
+        revision = "r2";
+        await expect(safariCreate(account!, {})).rejects.toThrow();
+        expect(send.mock.calls.some(([, r]) => r.action === "create")).toBe(false);
     });
     it("never sends native messages on Chrome", async () => {
         mock.runtime.getURL = () => "chrome-extension://app/";
         expect(await safariAccount()).toBeUndefined();
         expect(send).not.toHaveBeenCalled();
     });
-    it("keeps manual access when native messaging fails", async () => {
+    it("keeps legacy access on failed migration", async () => {
+        await mock.storage.sync.set({ username:"test", password:"tmpat_test" });
         send.mockRejectedValueOnce(new Error());
-        expect(await safariAccount()).toBeUndefined();
+        await expect(safariChoice()).rejects.toThrow();
+        expect(mock.storage.sync.data.get("password")).toBe("tmpat_test");
     });
     it("rejects malformed defaults", async () => {
         send.mockResolvedValueOnce({ emails: [], domains: [] });
@@ -100,7 +120,7 @@ describe("Safari App-Anmeldung #c204188e", () => {
         document.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
         await tick(8);
         expect(send).toHaveBeenCalledWith("com.aionda.iOS-MainApp", {
-            action: "create", id: "one", data: expect.objectContaining({disposable_name: "safari", disposable_domain: "dev.mail.aionda.com"}),
+            action: "create", id: "one", revision, data: expect.objectContaining({disposable_name: "safari", disposable_domain: "dev.mail.aionda.com"}),
         });
         expect(globals.callAPI).not.toHaveBeenCalled();
         expect(mock.tabs.sentMessages).toContainEqual({ tabId: 42, message: "safari@dev.mail.aionda.com" });

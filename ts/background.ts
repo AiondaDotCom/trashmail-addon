@@ -1,6 +1,6 @@
 import { seiteOeffnen } from "./fenster";
 import { getOrgDomainResolver, type OrgDomainResolver } from "./public-suffix";
-import { safariAccount, safariAddresses, safariAvailable, safariChoice } from "./safari";
+import { safariAccount, safariAddresses, safariAvailable } from "./safari";
 import { BACKGROUND_LOGIN_BLOCK_KEY, backgroundLoginBlockFor, isBackgroundLoginBlocked, isSessionRejected } from "./session-codes";
 
 // Compatibility layer for browser and chrome
@@ -96,8 +96,9 @@ createContextMenu();
 
 /** Angemeldet, wenn Zugangsdaten hinterlegt sind (nach Logout entfernt). */
 async function isLoggedIn(): Promise<boolean> {
+    if (safariAvailable()) { return Boolean(await safariAccount().catch(() => undefined)); }
     const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
-    return Boolean(sync.username && sync.password) || Boolean(await safariAccount());
+    return Boolean(sync.username && sync.password);
 }
 
 /** Zentriert über dem zuletzt fokussierten Fenster ein Popup öffnen (iOS: Tab). */
@@ -144,8 +145,7 @@ async function openCreateAddress(parentTab: chrome.tabs.Tab, frameId: number): P
     // auth_completed-Handler das Einfuegen automatisch fort (kein "im Regen
     // stehen lassen"). Ohne Session/Zugangsdaten kann keine DEA erstellt werden.
     if (!(await isLoggedIn())) {
-        const choice = await safariChoice();
-        if (choice.accounts.length && !choice.manual) {
+        if (safariAvailable()) {
             await browser.runtime.openOptionsPage();
             return;
         }
@@ -183,7 +183,7 @@ contextMenus?.onClicked.addListener((event, parentTab) => {
                 void browser.tabs.sendMessage(parentTab.id, item[0], { frameId: event.frameId });
             }
         });
-    } else {
+    } else if (!safariAvailable()) {
         // Paste previous email.
         browser.tabs.sendMessage(parentTab!.id!, event.menuItemId,
             {"frameId": event.frameId});
@@ -200,7 +200,7 @@ let menuAddresses: { id: string; entries: [string, string][]; until: number } | 
 let previousAddressMenus: (number | string)[] = [];
 
 browser.storage.onChanged.addListener((changes, area) => {
-    if ("safariAccount" in changes || (safariAvailable() && area === "sync" && ("username" in changes || "password" in changes))) {
+    if ("safariChanged" in changes || (safariAvailable() && area === "sync" && ("username" in changes || "password" in changes))) {
         menuAddresses = undefined;
         currentDomain = "";
         void createContextMenu();
@@ -248,7 +248,7 @@ async function updateContextMenu(tabId: number, changeInfo: chrome.tabs.OnUpdate
         previousAddressMenus = [];
 
         // Falls die Domain leer ist, beende das Update
-        if (!currentDomain) {
+        if (!currentDomain || (safariAvailable() && !app)) {
             return;
         }
 
@@ -405,6 +405,7 @@ function readDea(sessionId: string): Promise<[TmApiResponse, OrgDomainResolver]>
  * Sitzung aus den Optionen bzw. aus create-address (loginWithStoredPat).
  */
 async function loadAddressesWithStoredSession(): Promise<[TmApiResponse, OrgDomainResolver]> {
+    if (safariAvailable()) { throw new SilentSkip("skip"); }
     const storage = await browser.storage.sync.get(["username", "password"]) as StoredCredentials;
     const username = storage.username;
     const password = storage.password;

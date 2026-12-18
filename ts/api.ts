@@ -1,4 +1,4 @@
-import { safariAccount } from "./safari";
+import { safariAccount, safariAvailable } from "./safari";
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
 
@@ -524,7 +524,7 @@ async function openAddressManagerAuthenticated(): Promise<void> {
     const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
     const username = sync.username;
     const password = sync.password;
-    if (!username || !password) {
+    if (safariAvailable() || !username || !password) {
         // Die Website hat ihre eigene Anmeldung. Kein Übertragen der App-Sitzung.
         const app = await safariAccount();
         if (app) {

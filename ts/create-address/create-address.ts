@@ -137,11 +137,25 @@ if (aufruf.has("tab")) {
 const p1 = browser.storage.sync.get();
 let appAccount: SafariAccount | undefined;
 async function loadLocal(): Promise<CreateAddressLocal> {
-    const sync = await p1;
-    if (safariAvailable() && !(sync.username && sync.password)) {
+    if (safariAvailable()) {
         appAccount = await safariAccount();
         if (!appAccount) { throw new Error(browser.i18n.getMessage("errorSessionExpired")); }
-        return safariDefaults(appAccount);
+        const account = appAccount;
+        const check = async () => {
+            if (document.hidden) { return; }
+            const now = await safariAccount().catch(() => undefined);
+            if (!now || now.revision !== account.revision || now.id !== account.id) {
+                for (const id of ["email", "domain"]) { elById(id).replaceChildren(); }
+                elById<HTMLButtonElement>("btn-create").disabled = true;
+                const msg = elById("error_msg");
+                msg.textContent = browser.i18n.getMessage("safariChanged");
+                msg.style.display = "block";
+                window.clearInterval(timer);
+            }
+        };
+        const timer = window.setInterval(() => void check(), 3000);
+        window.addEventListener("focus", () => void check());
+        return safariDefaults(account);
     }
     return browser.storage.local.get(["domains", "real_emails", "session_id"]);
 }
@@ -283,6 +297,7 @@ void refreshedLogin.catch(() => undefined);
 // auskommt, hing sie lose (Abnahme von 3d946a9).
 loginDetails.catch((error: unknown) => {
     if (safariAvailable()) {
+        elById<HTMLButtonElement>("btn-create").disabled = true;
         const message = elById("error_msg");
         message.textContent = browser.i18n.getMessage("safariUnavailable");
         message.style.display = "block";
@@ -450,7 +465,14 @@ async function createAddress(e: Event) {
         await eigeneSeiteSchliessen();
 
     } catch (msg) {
-        error.innerText = String(msg);
+        error.innerText = msg instanceof Error ? msg.message : String(msg);
+        if (safariAvailable()) {
+            const settings = document.createElement("button");
+            settings.type = "button";
+            settings.textContent = browser.i18n.getMessage("optionsSettingsTitle");
+            settings.onclick = () => { void browser.runtime.openOptionsPage(); };
+            error.append(document.createElement("br"), settings);
+        }
         error.style.display = "block";
         progress.style.display = "none";
         createButton.disabled = false;

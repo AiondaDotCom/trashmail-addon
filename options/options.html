@@ -244,17 +244,15 @@
         a {
             color: #0e7490;
         }
-        .safari-account {
-            width: 100%;
-            min-width: 0;
-            max-width: 100%;
-            box-sizing: border-box;
-            padding: 8px;
-            margin-bottom: 8px;
-            font: inherit;
-            color-scheme: light dark;
-            border-radius: 8px;
-        }
+        .safari-controls { display:grid; gap:12px; overflow-wrap:anywhere; }
+        .safari-controls > button { justify-self:start; order:5; }
+        .safari-controls button { margin:4px 6px 4px 0; white-space:normal; }
+        .safari-controls label { display:grid; gap:4px; margin-bottom:10px; }
+        .safari-controls input { box-sizing:border-box; width:100%; min-width:0; font:inherit; padding:9px; color-scheme:light dark; }
+        #safari-state { font-size:16px; font-weight:600; }
+        #safari-notice:empty { display:none; }
+        #safari-notice { color:#b91c1c; }
+        @media (prefers-color-scheme:dark) { #safari-notice { color:#fc8181; } }
     </style>
     <!-- #26f94a61: nur auf iPhone/iPad wirksam (html.ios, gesetzt von translate.js) -->
     <link rel="stylesheet" type="text/css" href="../ios.css" />

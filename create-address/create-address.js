@@ -184,7 +184,6 @@
 
   // trashmail-addon/ts/safari.ts
   var api2 = () => globalThis.browser ?? chrome;
-  var selectionKey = "safariAccount";
   function safariAvailable() {
     const runtime = api2().runtime;
     return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
@@ -193,60 +192,111 @@
     const a = value;
     return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
   }
-  function choose(accounts, saved) {
-    const manual = saved === "manual";
-    const selected = manual ? void 0 : accounts.find((a) => a.id === saved) ?? (accounts.length === 1 && !saved ? accounts[0] : void 0);
-    return { accounts, selected, manual };
-  }
-  async function native(message) {
-    const response = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", message);
-    const result = response;
+  var message = (key) => api2().i18n.getMessage(key);
+  var reasons = {
+    token: "safariRejected",
+    signedOut: "errorSessionExpired",
+    changed: "safariChanged",
+    storage: "safariStorage",
+    pending: "safariPending",
+    invalid: "safariTarget",
+    "12": "safariTaken",
+    "24": "safariTaken",
+    "27": "safariLimit",
+    "29": "safariLimit",
+    "73": "safariVault",
+    "147": "safariTarget"
+  };
+  async function native(payload) {
+    let result;
+    try {
+      result = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", payload);
+    } catch {
+      throw new Error(message("safariUnavailable"));
+    }
     if (!result || result.error) {
-      throw new Error(api2().i18n.getMessage(result?.error === "signedOut" ? "errorSessionExpired" : "safariUnavailable"));
+      throw new Error(message(reasons[String(result?.code ?? result?.error)] ?? "safariUnavailable"));
     }
     return result;
   }
+  var legacyKeys = [
+    "session_id",
+    "real_emails",
+    "domains",
+    "previous_addresses",
+    "is_opaque_account",
+    "pending_create_address",
+    "safariAccount"
+  ];
   async function safariChoice() {
-    if (!safariAvailable()) {
-      return choose([], void 0);
+    const storage = api2().storage;
+    const local = await storage.local.get(["safariAccount", "safariMigrated"]);
+    const migrating = local.safariMigrated !== true;
+    const old = migrating ? await storage.sync.get(["username", "password"]) : {};
+    const valid = typeof old.username === "string" && Boolean(old.username) && typeof old.password === "string" && old.password.startsWith("tmpat_");
+    const result = await native({ action: "accounts", ...migrating ? {
+      manual: local.safariAccount === "manual",
+      invalid: !valid && Boolean(old.username || old.password),
+      ...valid ? { username: old.username, pat: old.password } : {}
+    } : {} });
+    const revision = result.revision;
+    const mode = result.mode;
+    if (typeof revision !== "string" || !["auto", "manual", "off", "unknown"].includes(String(mode))) {
+      throw new Error(message("safariUnavailable"));
     }
-    try {
-      const [response, local] = await Promise.all([
-        native({ action: "accounts" }),
-        api2().storage.local.get(selectionKey)
-      ]);
-      return choose(Array.isArray(response.accounts) ? response.accounts.filter(account) : [], local[selectionKey]);
-    } catch {
-      return choose([], void 0);
+    let cleanup = false;
+    if (migrating && mode !== "unknown") {
+      try {
+        const current = await storage.sync.get(["username", "password"]);
+        if (current.username === old.username && current.password === old.password) {
+          if (old.username || old.password) {
+            await storage.sync.remove(["username", "password"]);
+          }
+          await storage.local.remove(legacyKeys);
+          await storage.local.set({ safariMigrated: true });
+        } else {
+          cleanup = true;
+        }
+      } catch {
+        cleanup = true;
+      }
     }
+    const selected = Array.isArray(result.accounts) && result.accounts.length === 1 && account(result.accounts[0]) ? { ...result.accounts[0], revision } : void 0;
+    return {
+      selected,
+      revision,
+      mode,
+      cleanup,
+      app: account(result.app) ? result.app : void 0,
+      configured: result.configured === true,
+      temporary: result.temporary === true,
+      rejected: result.rejected === true,
+      confirmation: result.confirmation === true,
+      pending: typeof result.pending === "string" ? result.pending : void 0
+    };
   }
   async function safariAccount() {
     if (!safariAvailable()) {
       return void 0;
     }
-    const sync = await api2().storage.sync.get(["username", "password"]);
-    if (sync.username && sync.password) {
-      return void 0;
-    }
     return (await safariChoice()).selected;
   }
-  function strings(items) {
-    return Array.isArray(items) && items.every((item) => typeof item === "string");
-  }
   async function safariDefaults(a) {
-    const result = await native({ action: "defaults", id: a.id });
+    const result = await native({ action: "defaults", id: a.id, revision: a.revision });
+    const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
     if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
-      throw new Error(api2().i18n.getMessage("safariUnavailable"));
+      throw new Error(message("safariUnavailable"));
     }
     return { real_emails: result.emails, domains: result.domains };
   }
   async function safariCreate(a, data) {
-    if ((await safariAccount())?.id !== a.id) {
-      throw new Error(api2().i18n.getMessage("errorSessionExpired"));
+    const now = await safariAccount();
+    if (!now || now.id !== a.id || now.revision !== a.revision) {
+      throw new Error(message("safariChanged"));
     }
-    const result = await native({ action: "create", id: a.id, data });
+    const result = await native({ action: "create", id: a.id, revision: a.revision, data });
     if (result.created !== true) {
-      throw new Error(api2().i18n.getMessage("safariUnavailable"));
+      throw new Error(message("safariPending"));
     }
   }
 
@@ -316,25 +366,43 @@
   var p1 = browser.storage.sync.get();
   var appAccount;
   async function loadLocal() {
-    const sync = await p1;
-    if (safariAvailable() && !(sync.username && sync.password)) {
+    if (safariAvailable()) {
       appAccount = await safariAccount();
       if (!appAccount) {
         throw new Error(browser.i18n.getMessage("errorSessionExpired"));
       }
-      return safariDefaults(appAccount);
+      const account2 = appAccount;
+      const check = async () => {
+        if (document.hidden) {
+          return;
+        }
+        const now = await safariAccount().catch(() => void 0);
+        if (!now || now.revision !== account2.revision || now.id !== account2.id) {
+          for (const id of ["email", "domain"]) {
+            elById(id).replaceChildren();
+          }
+          elById("btn-create").disabled = true;
+          const msg = elById("error_msg");
+          msg.textContent = browser.i18n.getMessage("safariChanged");
+          msg.style.display = "block";
+          window.clearInterval(timer);
+        }
+      };
+      const timer = window.setInterval(() => void check(), 3e3);
+      window.addEventListener("focus", () => void check());
+      return safariDefaults(account2);
     }
     return browser.storage.local.get(["domains", "real_emails", "session_id"]);
   }
   var p2 = loadLocal();
-  browser.runtime.onMessage.addListener((message) => {
-    if (!Array.isArray(message)) {
+  browser.runtime.onMessage.addListener((message2) => {
+    if (!Array.isArray(message2)) {
       return;
     }
-    if (message.length >= 4) {
-      [parentUrl, , tabId, frameId] = message;
+    if (message2.length >= 4) {
+      [parentUrl, , tabId, frameId] = message2;
     } else {
-      console.error("Unexpected message format:", message);
+      console.error("Unexpected message format:", message2);
       return;
     }
     function closeOnParentTabRemoved(id) {
@@ -427,9 +495,10 @@
   void refreshedLogin.catch(() => void 0);
   loginDetails.catch((error) => {
     if (safariAvailable()) {
-      const message = elById("error_msg");
-      message.textContent = browser.i18n.getMessage("safariUnavailable");
-      message.style.display = "block";
+      elById("btn-create").disabled = true;
+      const message2 = elById("error_msg");
+      message2.textContent = browser.i18n.getMessage("safariUnavailable");
+      message2.style.display = "block";
     }
     console.warn("[TrashMail] Login for create-address failed:", error?.message ?? error);
   });
@@ -547,7 +616,16 @@
       }
       await eigeneSeiteSchliessen();
     } catch (msg) {
-      error.innerText = String(msg);
+      error.innerText = msg instanceof Error ? msg.message : String(msg);
+      if (safariAvailable()) {
+        const settings = document.createElement("button");
+        settings.type = "button";
+        settings.textContent = browser.i18n.getMessage("optionsSettingsTitle");
+        settings.onclick = () => {
+          void browser.runtime.openOptionsPage();
+        };
+        error.append(document.createElement("br"), settings);
+      }
       error.style.display = "block";
       progress.style.display = "none";
       createButton.disabled = false;
