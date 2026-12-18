@@ -247,6 +247,14 @@
     }
     return `${mode} \xB7 ${state.selected.name}${state.selected.host === "mail.aionda.com" ? "" : ` \xB7 ${state.selected.host}`}`;
   }
+  async function safariDefaults(a) {
+    const result = await native({ action: "defaults", id: a.id, revision: a.revision });
+    const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+    if (!strings(result.emails) || !strings(result.domains) || !result.domains.length) {
+      throw new Error(message("safariUnavailable"));
+    }
+    return { real_emails: result.emails, domains: result.domains };
+  }
 
   // trashmail-addon/ts/popup/popup.ts
   var browser2 = globalThis.browser ?? chrome;
@@ -494,6 +502,14 @@
         status.textContent += ` \xB7 ${message("safariPending")}`;
       }
       if (state?.selected) {
+        try {
+          await safariDefaults(state.selected);
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : message("safariUnavailable");
+          if (state.pending) {
+            status.textContent += ` \xB7 ${message("safariPending")}`;
+          }
+        }
         return;
       }
     } else {

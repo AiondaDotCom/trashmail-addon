@@ -338,6 +338,7 @@
     button(actions, "safariCheck", async () => {
       const result = await safariAction(state, "lookup");
       if (result.found) {
+        delete state.pending;
         panel.textContent = `${message("safariFound")} ${String(result.found)}`;
       } else if (result.missing) {
         status.textContent = `${message("safariMissing")} ${String(result.missing)}`;
@@ -348,6 +349,7 @@
       retry.hidden = true;
       const result = await safariAction(state, "retry");
       if (result.created || result.found) {
+        delete state.pending;
         panel.textContent = `${message("safariFound")} ${String(result.found ?? result.address)}`;
       }
     });

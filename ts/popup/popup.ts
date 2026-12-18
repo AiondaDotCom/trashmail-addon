@@ -3,7 +3,7 @@
 import { seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails } from "../real-emails";
-import { safariAccount, safariChoice, safariAvailable, safariStatus, message } from "../safari";
+import { safariAccount, safariChoice, safariDefaults, safariAvailable, safariStatus, message } from "../safari";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -357,7 +357,14 @@ async function updateLoginStateUI() {
         const state = await safariChoice().catch(() => undefined);
         status.textContent = state ? safariStatus(state) : message("safariUnavailable");
         if (state?.pending) { status.textContent += ` · ${message("safariPending")}`; }
-        if (state?.selected) { return; }
+        if (state?.selected) {
+            try { await safariDefaults(state.selected); }
+            catch (error) {
+                status.textContent = error instanceof Error ? error.message : message("safariUnavailable");
+                if (state.pending) { status.textContent += ` · ${message("safariPending")}`; }
+            }
+            return;
+        }
     } else {
         const sync = await browser.storage.sync.get(["username", "password"]);
         if (sync.username && sync.password) { return; }
