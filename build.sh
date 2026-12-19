@@ -13,6 +13,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
+FIREFOX_VERSION=$(python3 -c "import json; print(json.load(open('manifest_firefox.json'))['version'])")
 VERSION=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
 
 # Files/dirs to exclude from ZIP
@@ -75,7 +76,7 @@ build_chromium() {
 }
 
 build_firefox() {
-    local outfile="aionda-mail-firefox-${VERSION}.zip"
+    local outfile="aionda-mail-firefox-${FIREFOX_VERSION}.zip"
     echo "Building Firefox ZIP: $outfile"
 
     # Save current manifest
@@ -104,7 +105,7 @@ build_firefox() {
 }
 
 build_source() {
-    local outfile="aionda-mail-source-${VERSION}.zip"
+    local outfile="aionda-mail-source-${FIREFOX_VERSION}.zip"
     echo "Building Source ZIP: $outfile (for AMO review)"
 
     rm -f "$outfile"
@@ -131,7 +132,7 @@ case "${1:-all}" in
         echo "Done! Upload:"
         echo "  Chrome:  $SCRIPT_DIR/aionda-mail-chrome-${VERSION}.zip  → Chrome Web Store"
         echo "  Opera:   $SCRIPT_DIR/aionda-mail-opera-${VERSION}.zip → addons.opera.com"
-        echo "  Firefox: $SCRIPT_DIR/aionda-mail-firefox-${VERSION}.zip → addons.mozilla.org"
+        echo "  Firefox: $SCRIPT_DIR/aionda-mail-firefox-${FIREFOX_VERSION}.zip → addons.mozilla.org"
         ;;
     *)
         echo "Usage: $0 {chrome|opera|firefox|source|all}"
