@@ -1,3 +1,4 @@
+import { connectedAccount, connectedRequest } from "./connected-account";
 import { seiteOeffnen } from "./fenster";
 import { getOrgDomainResolver, type OrgDomainResolver } from "./public-suffix";
 import { safariPrepareAddress, safariAccount, safariAddresses, safariAvailable } from "./safari";
@@ -30,34 +31,16 @@ interface DeaAddress {
     [key: string]: unknown;
 }
 
-// Open welcome screen when installing addon.
-// Service Worker uses "install" event, Firefox Event Pages use "runtime.onInstalled"
-const swScope = (globalThis as { ServiceWorkerGlobalScope?: unknown }).ServiceWorkerGlobalScope;
-if (typeof self !== "undefined" && typeof self.addEventListener === "function" && typeof swScope !== "undefined") {
-    // Chrome Service Worker
-    self.addEventListener("install", (event) => {
-        (event as unknown as { waitUntil(promise: Promise<unknown>): void }).waitUntil(
-            browser.storage.sync.get("username").then((storage) => {
-                if (!("username" in storage) || !storage["username"]) {
-                    browser.runtime.openOptionsPage();
-                }
-            })
-        );
+// Bei der Erstinstallation direkt zur Verbindung. Ein Update oder
+// Neustart des Service Workers soll kein Fenster öffnen.
+browser.runtime.onInstalled.addListener(details => {
+    if (details.reason !== "install") { return; }
+    void isLoggedIn().then(async ready => {
+        if (ready) { return; }
+        if (safariAvailable()) { await browser.runtime.openOptionsPage(); }
+        else { await browser.tabs.create({ url: browser.runtime.getURL("options/welcome.html") }); }
     });
-} else {
-    // Firefox Event Page
-    browser.runtime.onInstalled.addListener(() => {
-        if (safariAvailable()) {
-            void isLoggedIn().then(ready => { if (!ready) { void browser.runtime.openOptionsPage(); } });
-            return;
-        }
-        browser.storage.sync.get("username").then((storage) => {
-            if (!("username" in storage) || !storage["username"]) {
-                browser.runtime.openOptionsPage();
-            }
-        });
-    });
-}
+});
 
 /**
  * #26f94a61: Safari auf iOS und iPadOS fuehrt Kontextmenues von Erweiterungen
@@ -97,7 +80,8 @@ createContextMenu();
 /** Angemeldet, wenn Zugangsdaten hinterlegt sind (nach Logout entfernt). */
 async function isLoggedIn(): Promise<boolean> {
     if (safariAvailable()) { return Boolean(await safariAccount().catch(() => undefined)); }
-    const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
+    if (await connectedAccount()) { return true; }
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as { username?: string; password?: string };
     return Boolean(sync.username && sync.password);
 }
 
@@ -173,6 +157,14 @@ async function resumePendingCreateAddress(): Promise<void> {
     openCreateAddressForm(pending);
 }
 
+// Opera und Chrome liefern den aktiven Tab mit dem Befehl. In älteren
+// Browsern muss er im zuletzt aktiven Fenster nachgeschlagen werden.
+browser.commands?.onCommand.addListener(async (command, tab) => {
+    if (command !== "paste-address" || safariAvailable()) { return; }
+    const target = tab ?? (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+    if (target?.id !== undefined) { await openCreateAddress(target, 0); }
+});
+
 contextMenus?.onClicked.addListener((event, parentTab) => {
     if (event.menuItemId === "paste-email") {
         openCreateAddress(parentTab!, event.frameId || 0);
@@ -201,7 +193,7 @@ let menuAddresses: { id: string; entries: [string, string][]; until: number } | 
 let previousAddressMenus: (number | string)[] = [];
 
 browser.storage.onChanged.addListener((changes, area) => {
-    if ("safariChanged" in changes || (safariAvailable() && area === "sync" && ("username" in changes || "password" in changes))) {
+    if ("connectedAccount" in changes || "safariChanged" in changes || (safariAvailable() && area === "sync" && ("username" in changes || "password" in changes))) {
         menuAddresses = undefined;
         currentDomain = "";
         void createContextMenu();
@@ -407,7 +399,7 @@ function readDea(sessionId: string): Promise<[TmApiResponse, OrgDomainResolver]>
  */
 async function loadAddressesWithStoredSession(): Promise<[TmApiResponse, OrgDomainResolver]> {
     if (safariAvailable()) { throw new SilentSkip("skip"); }
-    const storage = await browser.storage.sync.get(["username", "password"]) as StoredCredentials;
+    const storage = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as StoredCredentials;
     const username = storage.username;
     const password = storage.password;
     if (!username || !password) {
@@ -439,7 +431,11 @@ async function loadAddressesWithStoredSession(): Promise<[TmApiResponse, OrgDoma
 }
 
 // Update the previous-address menu each time the addon is loaded.
-loadAddressesWithStoredSession().then((values) => {
+async function loadAddresses(): Promise<void> {
+    const account = await connectedAccount();
+    const values = account
+        ? await Promise.all([connectedRequest(account, "read_dea"), getOrgDomainResolver()])
+        : await loadAddressesWithStoredSession();
     const currentPrevAddresses: Record<string, [string, string][]> = {};
     const [addresses, orgDomain] = values as unknown as [DeaAddress[], OrgDomainResolver];
 
@@ -471,8 +467,14 @@ loadAddressesWithStoredSession().then((values) => {
         }
     }
 
-    browser.storage.local.set({ "previous_addresses": currentPrevAddresses });
-}).catch((error: unknown) => {
+    if ((await connectedAccount())?.token === account?.token) {
+        await browser.storage.local.set({ "previous_addresses": currentPrevAddresses });
+    }
+}
+function refreshAddresses(): void {
+    void loadAddresses().catch(handleAddressError);
+}
+function handleAddressError(error: unknown): void {
     const err = error as { silent?: boolean; requires_2fa?: boolean; message?: string };
     // Silent errors are expected (no credentials stored)
     if (err && err.silent) {
@@ -487,11 +489,13 @@ loadAddressesWithStoredSession().then((values) => {
 
     // Log other errors but don't crash
     console.warn("[TrashMail] Auto-login failed:", err.message || err);
-});
+}
+refreshAddresses();
 
 browser.runtime.onMessage.addListener((message: BackgroundMessage, sender, sendResponse) => {
     // Nach erfolgreichem Login: gemerkte "Adresse einfuegen"-Absicht fortsetzen.
     if (message.action === "auth_completed") {
+        void connectedAccount().then(account => { if (account) { refreshAddresses(); } });
         resumePendingCreateAddress();
         return; // undefined -> Kanal schliesst sofort, Welcome-Fenster kann schliessen
     }

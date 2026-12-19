@@ -1,5 +1,6 @@
 "use strict";
 
+import { connectedAccount } from "../connected-account";
 import { seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails } from "../real-emails";
@@ -317,7 +318,8 @@ window.addEventListener("message", (event: MessageEvent) => {
 
 async function isLoggedIn(): Promise<boolean> {
     if (safariAvailable()) { return Boolean(await safariAccount().catch(() => undefined)); }
-    const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
+    if (await connectedAccount()) { return true; }
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as { username?: string; password?: string };
     return Boolean(sync.username && sync.password);
 }
 
@@ -367,8 +369,7 @@ async function updateLoginStateUI() {
             return;
         }
     } else {
-        const sync = await browser.storage.sync.get(["username", "password"]);
-        if (sync.username && sync.password) { return; }
+        if (await isLoggedIn()) { return; }
     }
     {
         const label = elById("btn-address-manager").querySelector("span:last-child");
@@ -379,7 +380,7 @@ async function updateLoginStateUI() {
     }
 }
 updateLoginStateUI();
-if (!safariAvailable()) { void refreshRealEmails().catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error)); }
+if (!safariAvailable()) { void connectedAccount().then(account => refreshRealEmails(undefined, account)).catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error)); }
 
 elById("btn-address-manager").addEventListener("click", addressManager);
 elById("btn-create-address").addEventListener("click", () => { void createAddressForPage(); });

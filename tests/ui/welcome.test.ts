@@ -48,6 +48,53 @@ describe('welcome.ts', () => {
         vi.unstubAllGlobals();
     });
 
+    describe('connect Aionda Mail', () => {
+        it('offers the manual flow when identity is unavailable', async () => {
+            await importWelcome();
+            expect($('btn-connect').hidden).toBe(true);
+            $('btn-show-login').click();
+            expect($('login-panel').style.display).toBe('block');
+        });
+
+        it('retains the current account and offers retry after denial or failure', async () => {
+            Object.assign(mock, { identity: { launchWebAuthFlow: vi.fn() } });
+            await mock.storage.sync.set({ username: 'previous' });
+            const connect = vi.spyOn(await import('../../ts/options/connect'), 'connectAccount')
+                .mockResolvedValueOnce({ status: 'cancelled' })
+                .mockRejectedValueOnce(new Error('private diagnostic'));
+            await importWelcome();
+            expect($('btn-connect').hidden).toBe(false);
+            $('btn-connect').click();
+            $('btn-connect').click();
+            expect($('connect-status').textContent).toBe('connectWaiting');
+            expect(input('btn-show-login').disabled).toBe(true);
+            await tick(3);
+            expect(connect).toHaveBeenCalledTimes(1);
+            expect($('connect-status').textContent).toBe('connectCancelled');
+            $('btn-connect').click();
+            await tick(3);
+            expect($('connect-status').textContent).toBe('connectFailed');
+            expect(input('btn-show-login').disabled).toBe(false);
+            expect(mock.storage.sync.data.get('username')).toBe('previous');
+        });
+
+        it('stores the restricted access locally and resumes the pending address action', async () => {
+            Object.assign(mock, { identity: { launchWebAuthFlow: vi.fn() } });
+            const token = 'addon_' + 't'.repeat(43);
+            const sent = vi.spyOn(mock.runtime, 'sendMessage');
+            vi.spyOn(await import('../../ts/options/connect'), 'connectAccount').mockResolvedValue({
+                status: 'connected', username: 'test', token, data: { domains: ['example.org'], real_emails: [] },
+            });
+            await importWelcome();
+            $('btn-connect').click();
+            await tick(8);
+            expect(mock.storage.local.data.get('connectedAccount')).toMatchObject({ username: 'test', token });
+            expect(mock.storage.sync.data.has('password')).toBe(false);
+            expect(sent).toHaveBeenCalledWith({ action: 'auth_completed' });
+            expect($('connect-status').textContent).toBe('connectSuccess');
+        });
+    });
+
     describe('panel switching', () => {
         it('shows the login / lost-password panels on demand', async () => {
             await importWelcome();
@@ -558,7 +605,7 @@ describe('welcome.ts', () => {
             expect(mock.storage.local.data.has('background_login_block')).toBe(false);
         });
 
-        it('falls back to the original password when PAT creation fails', async () => {
+        it('keeps credentials and session untouched when token creation fails', async () => {
             routeCallApi({ session_id: 's1', domain_name_list: [], real_email_list: {} });
             globals.createAccessToken.mockRejectedValue(new Error('pat failed'));
             await importWelcome();
@@ -568,7 +615,9 @@ describe('welcome.ts', () => {
             $('form-login').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
             await tick(8);
 
-            expect(mock.storage.sync.data.get('password')).toBe('plainpw');
+            expect(mock.storage.sync.data.has('password')).toBe(false);
+            expect(mock.storage.local.data.has('session_id')).toBe(false);
+            expect($('login-error').style.display).toBe('block');
         });
 
         it('REGRESSION: domain_name_list as an OBJECT is normalised via Object.keys', async () => {
@@ -626,6 +675,20 @@ describe('welcome.ts', () => {
 
             expect(globals.loginWithStoredPat).toHaveBeenCalledWith('bob', 'tmpat_secrettoken');
             expect(mock.storage.local.data.get('session_id')).toBe('s-pat');
+        });
+
+        it('never stages the OPAQUE password in storage while requesting the token', async () => {
+            const set = vi.spyOn(mock.storage.sync, 'set');
+            setOpaqueClient({
+                checkOpaqueEnabled: vi.fn().mockResolvedValue({ opaque_enabled: true }),
+                passwordOpaqueLogin: vi.fn().mockResolvedValue({ success: true, session_id: 's9' }),
+                createAccessTokenOpaque: vi.fn().mockRejectedValue(new Error('failed')),
+            });
+            await importWelcome();
+            await submitLogin('bob', 'plainpassword');
+            expect($('login-error').style.display).toBe('block');
+            expect(set).not.toHaveBeenCalled();
+            expect(mock.storage.local.data.has('session_id')).toBe(false);
         });
 
         it('logs an OPAQUE account in with its password and auto-creates a PAT (no manual dialog)', async () => {

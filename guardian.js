@@ -744,7 +744,7 @@ ${details.url}`,
   var guardianEnabled = false;
   self.guardianEnabled = false;
   function startGuardianIfEnabled() {
-    browser.storage.sync.get("guardian_enabled").then((items) => {
+    (browser.storage.sync ?? browser.storage.local).get("guardian_enabled").then((items) => {
       if (!items.guardian_enabled) {
         console.log("[Guardian] MITM protection disabled (opt-in setting)");
         return;
@@ -759,7 +759,7 @@ ${details.url}`,
     });
   }
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "sync" || !("guardian_enabled" in changes)) {
+    if (area !== (browser.storage.sync ? "sync" : "local") || !("guardian_enabled" in changes)) {
       return;
     }
     if (changes["guardian_enabled"]?.newValue) {

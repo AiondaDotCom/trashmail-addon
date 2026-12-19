@@ -1,3 +1,4 @@
+import { connectedAccount } from "./connected-account";
 import { safariAccount, safariAvailable } from "./safari";
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -230,7 +231,7 @@ async function callAPI(data: Record<string, unknown>, json: Record<string, unkno
         apiBaseUrl,
         data,
         json,
-        browser.i18n.getUILanguage().substr(0, 2),
+        (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2),
         `addon-${detectAddonBrowser()}`,
         browser.runtime.getManifest().version,
     );
@@ -427,7 +428,7 @@ async function classicLoginRequest(username: string, secret: string, options: Pa
     // POST mit Cookies, Zugangsdaten im Body: weder session_id noch Geheimnis
     // landen in der URL, der Server setzt das Session-Cookie im Browser.
     const baseUrl = await getApiBaseUrl();
-    const lang = browser.i18n.getUILanguage().substr(0, 2);
+    const lang = (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2);
     // eslint-disable-next-line no-restricted-syntax -- Cookie-Login vor jeder Sitzung; das Addon hat keinen /e-Client, und callAPI kennt keine Cookies
     const response = await fetch(`${baseUrl}/?api=1&cmd=login&lang=${lang}`, {
         method: "POST",
@@ -520,8 +521,14 @@ function isBlockedRequest(error: unknown): boolean {
  * authentifiziert.
  */
 async function openAddressManagerAuthenticated(): Promise<void> {
-    const lang = browser.i18n.getUILanguage().substr(0, 2);
-    const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
+    const account = await connectedAccount();
+    if (account) {
+        // Die Adressfreigabe berechtigt nicht zur Anmeldung am Postfach.
+        await browser.tabs.create({ url: `${account.baseUrl}/?cmd=manager` });
+        return;
+    }
+    const lang = (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2);
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as { username?: string; password?: string };
     const username = sync.username;
     const password = sync.password;
     if (safariAvailable() || !username || !password) {

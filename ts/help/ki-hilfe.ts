@@ -204,7 +204,7 @@ async function main(): Promise<void> {
     const kontextEl = document.getElementById("kontext")!;
 
     const basis = await basisAdresse();
-    const sprache = serverSprache(browser.i18n.getUILanguage());
+    const sprache = serverSprache((browser.i18n.getUILanguage?.() ?? navigator.language));
     const kanal = kanalFuer(navigator.userAgent);
     const version = browser.runtime.getManifest().version;
     let zugriff = false;

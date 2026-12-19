@@ -1,16 +1,31 @@
 "use strict";
 (() => {
-  // trashmail-addon/ts/safari.ts
+  // trashmail-addon/ts/e-client.ts
+  var HKDF_INFO = new TextEncoder().encode("trashmail-hybrid-kem-v1");
+
+  // trashmail-addon/ts/connected-account.ts
   var api = () => globalThis.browser ?? chrome;
+  var origins = /* @__PURE__ */ new Set(["https://mail.aionda.com", "https://dev.mail.aionda.com"]);
+  function valid(value) {
+    const account2 = value;
+    return typeof account2?.username === "string" && account2.username.length > 0 && typeof account2.token === "string" && /^addon_[A-Za-z0-9_-]{43}$/.test(account2.token) && typeof account2.baseUrl === "string" && origins.has(account2.baseUrl);
+  }
+  async function connectedAccount() {
+    const { connectedAccount: account2 } = await api().storage.local.get("connectedAccount");
+    return valid(account2) ? account2 : void 0;
+  }
+
+  // trashmail-addon/ts/safari.ts
+  var api2 = () => globalThis.browser ?? chrome;
   function safariAvailable() {
-    const runtime = api().runtime;
+    const runtime = api2().runtime;
     return typeof runtime.sendNativeMessage === "function" && runtime.getURL("").startsWith("safari-web-extension://") && Boolean(runtime.getManifest().permissions?.includes("nativeMessaging"));
   }
   function account(value) {
     const a = value;
     return typeof a?.name === "string" && typeof a.id === "string" && Boolean(a.id) && (a.host === "mail.aionda.com" || a.host === "dev.mail.aionda.com");
   }
-  var message = (key) => api().i18n.getMessage(key);
+  var message = (key) => api2().i18n.getMessage(key);
   var reasons = {
     token: "safariRejected",
     signedOut: "errorSessionExpired",
@@ -28,7 +43,7 @@
   async function native(payload) {
     let result;
     try {
-      result = await api().runtime.sendNativeMessage("com.aionda.iOS-MainApp", payload);
+      result = await api2().runtime.sendNativeMessage("com.aionda.iOS-MainApp", payload);
     } catch {
       throw new Error(message("safariUnavailable"));
     }
@@ -47,15 +62,15 @@
     "safariAccount"
   ];
   async function safariChoice() {
-    const storage = api().storage;
+    const storage = api2().storage;
     const local = await storage.local.get(["safariAccount", "safariMigrated"]);
     const migrating = local.safariMigrated !== true;
     const old = migrating ? await storage.sync.get(["username", "password"]) : {};
-    const valid = typeof old.username === "string" && Boolean(old.username) && typeof old.password === "string" && old.password.startsWith("tmpat_");
+    const valid2 = typeof old.username === "string" && Boolean(old.username) && typeof old.password === "string" && old.password.startsWith("tmpat_");
     const result = await native({ action: "accounts", ...migrating ? {
       manual: local.safariAccount === "manual",
-      invalid: !valid && Boolean(old.username || old.password),
-      ...valid ? { username: old.username, pat: old.password } : {}
+      invalid: !valid2 && Boolean(old.username || old.password),
+      ...valid2 ? { username: old.username, pat: old.password } : {}
     } : {} });
     const revision = result.revision;
     const mode = result.mode;
@@ -186,15 +201,15 @@
     const dataBuffer = new TextEncoder().encode(dataToVerify);
     const signatureBuffer = apiBase64ToArrayBuffer(signature);
     try {
-      const valid = await crypto.subtle.verify(
+      const valid2 = await crypto.subtle.verify(
         { name: "Ed25519" },
         keyInfo.cryptoKey,
         signatureBuffer,
         dataBuffer
       );
       return {
-        valid,
-        reason: valid ? null : "Signature mismatch - possible MITM attack!"
+        valid: valid2,
+        reason: valid2 ? null : "Signature mismatch - possible MITM attack!"
       };
     } catch (err) {
       return { valid: false, reason: `Verification error: ${err.message}` };
@@ -238,7 +253,7 @@
       apiBaseUrl,
       data,
       json,
-      browser.i18n.getUILanguage().substr(0, 2),
+      (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2),
       `addon-${detectAddonBrowser()}`,
       browser.runtime.getManifest().version
     );
@@ -361,7 +376,7 @@
       return callAPI({ "cmd": "login", "fe-login-user": username, "fe-login-pass": secret });
     }
     const baseUrl = await getApiBaseUrl();
-    const lang = browser.i18n.getUILanguage().substr(0, 2);
+    const lang = (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2);
     const response = await fetch(`${baseUrl}/?api=1&cmd=login&lang=${lang}`, {
       method: "POST",
       credentials: "include",
@@ -408,8 +423,13 @@
     return error instanceof TypeError;
   }
   async function openAddressManagerAuthenticated() {
-    const lang = browser.i18n.getUILanguage().substr(0, 2);
-    const sync = await browser.storage.sync.get(["username", "password"]);
+    const account2 = await connectedAccount();
+    if (account2) {
+      await browser.tabs.create({ url: `${account2.baseUrl}/?cmd=manager` });
+      return;
+    }
+    const lang = (browser.i18n.getUILanguage?.() ?? navigator.language).substr(0, 2);
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]);
     const username = sync.username;
     const password = sync.password;
     if (safariAvailable() || !username || !password) {

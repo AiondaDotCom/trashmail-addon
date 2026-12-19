@@ -70,6 +70,7 @@
             flex-wrap: wrap;
         }
         #username {
+            overflow-wrap: anywhere;
             color: #0e7490;
             font-weight: 600;
             font-size: 20px;
@@ -95,7 +96,8 @@
         select {
             appearance: none;
             -webkit-appearance: none;
-            min-width: 200px;
+            min-width: min(200px, 100%);
+            max-width: 100%;
             padding: 8px 32px 8px 12px;
             font-size: 14px;
             color: #0f172a;
@@ -254,6 +256,7 @@
         #safari-notice { color:#b91c1c; }
         @media (prefers-color-scheme:dark) { #safari-notice { color:#fc8181; } }
     </style>
+    <link rel="stylesheet" href="../desktop.css" />
     <!-- #26f94a61: nur auf iPhone/iPad wirksam (html.ios, gesetzt von translate.js) -->
     <link rel="stylesheet" type="text/css" href="../ios.css" />
 </head>

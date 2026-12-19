@@ -62,7 +62,7 @@
         }
     },
 
-    "welcomeTitle": {"message": "Willkommen beim Aionda Mail Add-On"},
+    "welcomeTitle": {"message": "Willkommen bei Aionda Mail"},
     "welcomeRegisterTitle": {"message": "Konto erstellen"},
     "confirmResendInMinutes": {"message": "Erneut senden in $1 Min."},
     "confirmResendInSeconds": {"message": "Erneut senden in $1 Sek."},
@@ -143,7 +143,12 @@
 
     "username": {"message": "Benutzername"},
     "password": {"message": "Passwort"},
-    "passwordOrPat": {"message": "Passwort / Personal Access Token"},
+    "connectAccount": {"message": "Mit Aionda Mail verbinden"},
+    "connectInfo": {"message": "Bestätige die Verbindung in Aionda Mail, um Wegwerfadressen direkt im Browser zu erstellen."},
+    "connectWaiting": {"message": "Warte auf deine Bestätigung in Aionda Mail …"},
+    "connectCancelled": {"message": "Verbindung abgebrochen."},
+    "connectFailed": {"message": "Verbindung fehlgeschlagen. Versuche es erneut oder melde dich mit deinem Passwort an."},
+    "connectSuccess": {"message": "Mit Aionda Mail verbunden."},
     "email": {"message": "E-Mail"},
     "saved": {"message": "Gespeichert"},
     "undo": {"message": "Rückgängig"},

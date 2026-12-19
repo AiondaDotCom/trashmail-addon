@@ -62,7 +62,7 @@
         }
     },
 
-    "welcomeTitle": {"message": "Bienvenu à l'extension de Aionda Mail"},
+    "welcomeTitle": {"message": "Bienvenue sur Aionda Mail"},
     "welcomeRegisterTitle": {"message": "Créer un compte"},
     "confirmResendInMinutes": {"message": "Renvoyer dans $1 min"},
     "confirmResendInSeconds": {"message": "Renvoyer dans $1 s"},
@@ -143,7 +143,12 @@
 
     "username": {"message": "Nom d'utilisateur"},
     "password": {"message": "Mot de passe"},
-    "passwordOrPat": {"message": "Mot de passe / Personal Access Token"},
+    "connectAccount": {"message": "Se connecter à Aionda Mail"},
+    "connectInfo": {"message": "Confirmez la connexion dans Aionda Mail pour créer des adresses jetables directement dans votre navigateur."},
+    "connectWaiting": {"message": "En attente de votre confirmation dans Aionda Mail…"},
+    "connectCancelled": {"message": "Connexion annulée."},
+    "connectFailed": {"message": "Connexion impossible. Réessayez ou utilisez votre mot de passe."},
+    "connectSuccess": {"message": "Connexion à Aionda Mail établie."},
     "email": {"message": "Adresse courielle"},
     "saved": {"message": "Sauvegardée"},
     "undo": {"message": "Annuler"},

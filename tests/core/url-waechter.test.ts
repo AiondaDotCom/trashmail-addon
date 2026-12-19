@@ -53,6 +53,9 @@ const AUSNAHMEN: Record<string, string[]> = {
 
 const ADDON = 'trashmail-addon';
 
+// Nur die vollständige Leseanweisung für das zurückgegebene Fragment.
+const FRAGMENT_LESEN = /^\s*const \w+ = new URLSearchParams\(\w+\.hash\.slice\(1\)\);\s*$/;
+
 function quelldateien(): string[] {
     const dateien: string[] = [];
     const laufe = (verzeichnis: string): void => {
@@ -176,7 +179,7 @@ describe('Quelltext-Wächter: keine Geheimnisse in Request-URLs (alle Anfrageweg
                 // Schreibt die Zeile (append/set, search=, href=), zählt sie
                 // als blinder Fleck - egal, was sie sonst noch liest.
                 const schreibt = SCHREIBEN.test(zeile);
-                if (schreibt || (!LESEN.test(zeile) && !/new URLSearchParams\(\s*\{?\s*$/.test(zeile) && !/new URLSearchParams\(\)/.test(zeile))) {
+                if (schreibt || (!LESEN.test(zeile) && !FRAGMENT_LESEN.test(zeile) && !/new URLSearchParams\(\s*\{?\s*$/.test(zeile) && !/new URLSearchParams\(\)/.test(zeile))) {
                     schreibendOhneFund.push(`${datei}:${index + 1} ${zeile.trim()}`);
                 }
             });
@@ -221,6 +224,12 @@ describe('Quelltext-Wächter: keine Geheimnisse in Request-URLs (alle Anfrageweg
         });
         it('Safari-Schreibweise aus 3582884 (vor dem Merge-Fix in opaque-client.js)', () => {
             expect(probe("const finishResponse = await fetch(baseUrl + '/?api=1&cmd=pat_opaque_create_finish&lang=' + lang + '&session_id=' + encodeURIComponent(sessionId), {")).toEqual(['session_id']);
+        });
+        it('nur reines Lesen des Rückgabefragments zulassen', () => {
+            const lesen = 'const params = new URLSearchParams(callback.hash.slice(1));';
+            expect(FRAGMENT_LESEN.test(lesen)).toBe(true);
+            expect(FRAGMENT_LESEN.test(lesen + ' params.set("token", secret);')).toBe(false);
+            expect(probe(lesen + ' params.set("token", secret);')).toEqual(['token']);
         });
         it('saubere Bauformen schweigen', () => {
             expect(probe('await fetch(`${API_BASE_URL}/?api=1&cmd=logout&lang=${lang}`, {')).toEqual([]);

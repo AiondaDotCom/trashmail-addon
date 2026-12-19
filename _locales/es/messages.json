@@ -62,7 +62,7 @@
         }
     },
 
-    "welcomeTitle": {"message": "Bienvenido a la extensión Aionda Mail"},
+    "welcomeTitle": {"message": "Te damos la bienvenida a Aionda Mail"},
     "welcomeRegisterTitle": {"message": "Crear cuenta"},
     "confirmResendInMinutes": {"message": "Reenviar en $1 min"},
     "confirmResendInSeconds": {"message": "Reenviar en $1 s"},
@@ -139,7 +139,12 @@
 
     "username": {"message": "Nombre de usuario"},
     "password": {"message": "Contraseña"},
-    "passwordOrPat": {"message": "Contraseña / Token de acceso personal"},
+    "connectAccount": {"message": "Conectar con Aionda Mail"},
+    "connectInfo": {"message": "Confirma la conexión en Aionda Mail para crear direcciones desechables directamente en el navegador."},
+    "connectWaiting": {"message": "Esperando tu confirmación en Aionda Mail…"},
+    "connectCancelled": {"message": "Conexión cancelada."},
+    "connectFailed": {"message": "No se pudo conectar. Inténtalo de nuevo o inicia sesión con tu contraseña."},
+    "connectSuccess": {"message": "Conexión con Aionda Mail establecida."},
     "email": {"message": "Correo"},
     "saved": {"message": "Guardado"},
     "undo": {"message": "Deshacer"},

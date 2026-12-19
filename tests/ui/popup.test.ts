@@ -35,6 +35,7 @@ describe('popup.ts', () => {
         nav = stubWindowNavigation();
     });
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
@@ -335,9 +336,7 @@ describe('popup.ts', () => {
             ((globalThis as Record<string, unknown>)['openAddressManagerAuthenticated'] as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('please log in again'));
             await importPopup();
             document.getElementById('btn-address-manager')!.dispatchEvent(new MouseEvent('click'));
-            await Promise.resolve();
-            await Promise.resolve();
-            await Promise.resolve();
+            await vi.advanceTimersByTimeAsync(0);
             const errorMsg = document.getElementById('error_msg')!;
             expect(errorMsg.style.display).toBe('block');
             expect(errorMsg.textContent).toContain('log in');
