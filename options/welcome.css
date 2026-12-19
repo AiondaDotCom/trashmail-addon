@@ -57,18 +57,18 @@ button:hover, input[type="submit"]:hover {
     background: #f8fafc;
     border-color: #94a3b8;
 }
-input[type="submit"], #btn-show-register {
+input[type="submit"], #btn-connect, #btn-connect[hidden] ~ #btn-show-register {
     color: #fff;
     background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%);
     border-color: #0e7490;
     box-shadow: 0 2px 8px rgba(14, 116, 144, 0.25);
 }
-input[type="submit"]:hover, #btn-show-register:hover {
+input[type="submit"]:hover, #btn-connect:hover, #btn-connect[hidden] ~ #btn-show-register:hover {
     background: linear-gradient(135deg, #0e7490 0%, #155e75 100%);
     border-color: #155e75;
 }
 
-#welcome-panel button {
+#welcome-panel button:not([hidden]) {
     display: block;
     width: 100%;
     margin-bottom: 10px;
@@ -78,7 +78,7 @@ input[type="submit"]:hover, #btn-show-register:hover {
 }
 
 /* Formulare: Label über dem Feld */
-form div {
+form > div {
     padding: 0 0 16px;
 }
 
@@ -138,6 +138,7 @@ form div:has(input[type="checkbox"]) input[type="checkbox"] {
 
 form div.buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 10px;
@@ -462,4 +463,63 @@ form div.buttons {
 }
 @media (prefers-color-scheme: dark) {
     .link-button { color: #64b5f6; }
+}
+
+#welcome-panel button:disabled {
+    cursor: wait;
+    opacity: .7;
+}
+#connect-status:not(:empty) {
+    margin: 12px 0;
+}
+@media (prefers-color-scheme: dark) {
+    body:has(#btn-connect:not([hidden])) {
+        background: #0f172a;
+        color: #f1f5f9;
+        color-scheme: dark;
+    }
+    .page:has(#btn-connect:not([hidden])) .panel {
+        background: #1e293b;
+        border-color: #475569;
+    }
+    .page:has(#btn-connect:not([hidden])) :is(#welcome-panel p, label, .hint, .field-hint, .suggestion-prefix, .pw-checklist) {
+        color: #cbd5e1;
+    }
+    .page:has(#btn-connect:not([hidden])) :is(.field-hint.ok, .pw-checklist li.met) {
+        color: #86efac;
+    }
+    .page:has(#btn-connect:not([hidden])) .field-hint.invalid {
+        color: #fca5a5;
+    }
+    .page:has(#btn-connect:not([hidden])) #register-pw-strength-label {
+        color: #f1f5f9 !important;
+    }
+    .page:has(#btn-connect:not([hidden])) .brand img {
+        background: #fff;
+        border-radius: 12px;
+        padding: 8px 16px;
+    }
+    #btn-connect:not([hidden]) ~ button {
+        color: #f1f5f9;
+        transition: none;
+        background: #334155;
+        border-color: #64748b;
+    }
+    #btn-connect:not([hidden]) ~ button:hover {
+        background: #475569;
+    }
+    .page:has(#btn-connect:not([hidden])) a {
+        color: #67e8f9;
+    }
+}
+#welcome-panel h1 {
+    text-wrap: balance;
+}
+@media (max-width: 400px) {
+    .panel {
+        padding: 20px;
+    }
+    .pw-checklist {
+        grid-template-columns: 1fr;
+    }
 }

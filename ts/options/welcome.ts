@@ -1,10 +1,13 @@
 "use strict";
 
+import { disconnectConnectedAccount, saveConnectedAccount } from "../connected-account";
 import { eigeneSeiteSchliessen, fensterAnpassen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { getOrgDomainResolver, type OrgDomainResolver } from "../public-suffix";
 import { message, safariAction, safariAvailable, safariChoice, type SafariState } from "../safari";
 import { BACKGROUND_LOGIN_BLOCK_KEY, isSessionRejected } from "../session-codes";
+
+import { connectAccount } from "./connect";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -277,7 +280,7 @@ async function checkUsernameAvailability(username: string) {
     const availability = elById("register-username-availability");
 
     try {
-        const lang = browser.i18n.getUILanguage().substr(0, 2);
+        const lang = (browser.i18n.getUILanguage?.() || navigator.language).slice(0, 2);
         // eslint-disable-next-line no-restricted-syntax -- Namenspruefung VOR der Registrierung (keine Sitzung); das Addon hat keinen /e-Client
         const response = await fetch(`${API_BASE_URL}/?api=1&cmd=check_username_available&lang=${lang}`, {
             // Keine Webapp-Cookies mitschicken - das Addon arbeitet nur mit session_id.
@@ -337,12 +340,6 @@ async function checkUsernameAvailability(username: string) {
     }
 }
 
-/**
- * Konto anlegen und den User direkt einloggen:
- * registerAccountV2 (OPAQUE) -> passwordOpaqueLogin -> handleLoginSuccess mit
- * needsPAT=true (legt automatisch einen PAT an und hinterlegt ihn als
- * "Passwort" im Addon-Storage) -> DEAs laden + Fenster schliessen.
- */
 let confirmState: SafariState | undefined;
 async function registerSafari(client: AddonOpaqueClient, username: string, password: string, email: string) {
     const state = await safariChoice();
@@ -480,19 +477,7 @@ function register(e: Event) {
         // bei Bedarf selbst her.
         return opaqueClient.passwordOpaqueLogin(username, password);
     }).then((loginDetails) => {
-        // Speichert Zugangsdaten + Session (needsPAT=false: der PAT kommt
-        // gleich als OPAQUE-Token, nicht als Classic-Token)
-        return handleLoginSuccess(username, password, loginDetails, false);
-    }).then((loginDetails) => {
-        // OPAQUE-PAT anlegen und statt des Passworts hinterlegen - nur diese
-        // Token-Sorte kann patOpaqueLogin spaeter verifizieren
-        return opaqueClient.createAccessTokenOpaque(String(loginDetails["session_id"]), getBrowserName())
-            .then((token) => browser.storage.sync.set({ "password": token }))
-            .then(() => loginDetails);
-    }).then((loginDetails) => {
-        // handleLoginSuccess leitet is_opaque_account von isPAT(password) ab -
-        // hier ist das Passwort kein PAT, das v2-Konto aber OPAQUE-only.
-        return browser.storage.local.set({ "is_opaque_account": true }).then(() => loginDetails);
+        return storeOpaqueLogin(opaqueClient, username, loginDetails);
     }).then((loginDetails) => {
         // Echte E-Mail-Adresse hinterlegen: ohne Vault-Onboarding (nur im
         // Webapp-Wizard) koennen DEAs nur an eine echte Adresse weiterleiten.
@@ -504,7 +489,7 @@ function register(e: Event) {
         }).then(() => {
             return Promise.all([
                 browser.storage.local.set({ "real_emails": [realEmail] }),
-                browser.storage.sync.set({ "default_email": realEmail }),
+                (browser.storage.sync ?? browser.storage.local).set({ "default_email": realEmail }),
             ]);
         }).then(() => loginDetails);
     }).then((loginDetails) => {
@@ -543,7 +528,7 @@ async function currentSessionId(): Promise<string> {
  * Addon gespeicherte session_id damit ungueltig wird.
  */
 async function reAuthWithPat(): Promise<string> {
-    const sync = await browser.storage.sync.get(["username", "password"]) as { username?: string; password?: string };
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as { username?: string; password?: string };
     if (!sync.username || !sync.password) {
         throw new Error("re-auth unavailable");
     }
@@ -708,6 +693,7 @@ function getBrowserName(): string {
     if (typeof navigator !== "undefined" && navigator.userAgent) {
         if (navigator.userAgent.includes("Firefox")) {return "Firefox Add-On";}
         if (navigator.userAgent.includes("Edge")) {return "Edge Add-On";}
+        if (navigator.userAgent.includes("OPR/")) {return "Opera Add-On";}
         if (navigator.userAgent.includes("Chrome")) {return "Chrome Add-On";}
         if (navigator.userAgent.includes("Safari")) {return "Safari Add-On";}
     }
@@ -726,65 +712,33 @@ function classicLogin(username: string, password: string): Promise<TmApiResponse
     });
 }
 
-/**
- * Handle successful login - store data and create PAT if needed
- */
-function handleLoginSuccess(username: string, password: string, loginDetails: TmApiResponse, needsPAT: boolean): Promise<TmApiResponse> {
-    const sessionId = loginDetails["session_id"];
-    const isOpaqueAccount = isPAT(password);  // If using PAT, it's likely an OPAQUE account
+// Erst den Zugang anlegen. Ein Passwort darf auch kurzzeitig oder bei
+// einem Fehler niemals in der synchronisierten Browserablage liegen.
+async function storeOpaqueLogin(client: AddonOpaqueClient, username: string, login: TmApiResponse)
+{
+    if (!login.session_id) { throw new Error(message("errorSessionExpired")); }
+    const token = await client.createAccessTokenOpaque(login.session_id, getBrowserName());
+    return storeLogin(username, login, token);
+}
 
-    // Store session_id and auth type for popup.js to use
-    const domainList = loginDetails["domain_name_list"] || [];
-    const p1 = Promise.all([
+async function storeLogin(username: string, login: TmApiResponse, existingToken?: string): Promise<TmApiResponse>
+{
+    if (!login.session_id) { throw new Error(message("errorSessionExpired")); }
+    const token = existingToken ?? await createAccessToken(login.session_id, getBrowserName());
+    if (typeof token !== "string" || !isPAT(token)) { throw new Error(message("connectFailed")); }
+    await disconnectConnectedAccount();
+    const domains = login.domain_name_list || [];
+    await Promise.all([
         browser.storage.local.set({
-            "domains": Array.isArray(domainList) ? domainList : Object.keys(domainList),
-            "real_emails": Object.keys(loginDetails["real_email_list"] || {}),
-            "session_id": sessionId,
-            "is_opaque_account": isOpaqueAccount,
+            domains: Array.isArray(domains) ? domains : Object.keys(domains),
+            real_emails: Object.keys(login.real_email_list || {}),
+            session_id: login.session_id,
+            is_opaque_account: existingToken !== undefined,
         }),
-        // Erfolgreiche manuelle Anmeldung hebt die Sperre fuer die
-        // Hintergrund-Anmeldung auf (session-codes.ts), auch wenn die
-        // Zugangsdaten dieselben geblieben sind.
         browser.storage.local.remove(BACKGROUND_LOGIN_BLOCK_KEY),
+        (browser.storage.sync ?? browser.storage.local).set({ username, password: token }),
     ]);
-
-    // If password is not a PAT, create one for future logins (classic token
-    // for classic/SRP accounts - OPAQUE-Konten laufen ueber den Register-Flow,
-    // der explizit createAccessTokenOpaque nutzt).
-    if (needsPAT && sessionId) {
-        return createAccessToken(sessionId as string, getBrowserName()).then((token) => {
-            console.log("[Aionda Mail] PAT created successfully");
-            return browser.storage.sync.set({
-                "username": username,
-                "password": token,  // Store PAT instead of original password
-            });
-        }).then(() => {
-            return p1;
-        }).then(() => {
-            return loginDetails;
-        }).catch((patError) => {
-            // PAT creation failed, but login succeeded - store original password
-            console.warn("[Aionda Mail] PAT creation failed:", patError);
-            return browser.storage.sync.set({
-                "username": username,
-                "password": password,
-            }).then(() => {
-                return p1;
-            }).then(() => {
-                return loginDetails;
-            });
-        });
-    } else {
-        // Password is already a PAT, just store it
-        const p2 = browser.storage.sync.set({
-            "username": username,
-            "password": password,
-        });
-
-        return Promise.all([loginDetails, p1, p2]).then((values) => {
-            return values[0];
-        });
-    }
+    return login;
 }
 
 /**
@@ -835,21 +789,6 @@ function loadDEAAndClose(sessionId?: string): Promise<void> {
     });
 }
 
-/**
- * Main login function with OPAQUE and SRP support
- *
- * Flow:
- * 1. Check if password is a PAT (starts with 'tmpat_')
- * 2. If PAT → check if server uses OPAQUE:
- *    - OPAQUE enabled → use PAT-OPAQUE (Zero-Knowledge)
- *    - OPAQUE not enabled → use classic PAT login
- * 3. If not PAT (regular password):
- *    - Check if account uses OPAQUE → show "PAT required" message
- *    - Check if account uses SRP → use SRP login
- *    - Otherwise → use classic login
- * 4. Handle 2FA if required
- * 5. Create PAT for future logins (only for non-OPAQUE accounts)
- */
 function login(e: Event) {
     e.preventDefault();
     if (safariAvailable()) { void browser.runtime.openOptionsPage(); return; }
@@ -877,7 +816,7 @@ function login(e: Event) {
         console.log("[Aionda Mail] PAT detected, routing by account type...");
         loginWithStoredPat(username, password)
             .then((loginDetails) => {
-                return handleLoginSuccess(username, password, loginDetails, false);
+                return storeLogin(username, loginDetails, password);
             })
             .then((loginDetails) => {
                 return loadDEAAndClose(loginDetails["session_id"]);
@@ -967,7 +906,7 @@ function checkAuthMethodAndLogin(username: string, password: string, loginButton
                         show2FAInput(username, password);
                         throw { handled: true }; // eslint-disable-line no-throw-literal
                     }
-                    return handleLoginSuccess(username, password, loginDetails, true);
+                    return storeLogin(username, loginDetails);
                 }).then((loginDetails) => {
                     return loadDEAAndClose(loginDetails["session_id"]);
                 });
@@ -1014,14 +953,8 @@ function loginWithOpaquePassword(username: string, password: string, loginButton
     // #48779b5c Ohne Cookie (siehe Registrierung oben): Kunde AM-000075 kam
     // mit Firefox ohne Host-Berechtigung nie ueber opaque_login_init hinaus,
     // weil die Anfrage mit Cookie an der CORS-Vorabanfrage scheiterte.
-    // Erfolgskette nach einer vollstaendigen Anmeldung: speichern, OPAQUE-PAT
-    // anlegen und statt des Passworts hinterlegen, Adressen laden.
     const nachAnmeldung = (anmeldung: TmApiResponse): Promise<void> =>
-        handleLoginSuccess(username, password, anmeldung, false)
-            .then((loginDetails) =>
-                opaqueClient.createAccessTokenOpaque(String(loginDetails["session_id"]), getBrowserName())
-                    .then((token) => browser.storage.sync.set({ "password": token }))
-                    .then(() => loginDetails))
+        storeOpaqueLogin(opaqueClient, username, anmeldung)
             .then((loginDetails) => loadDEAAndClose(loginDetails["session_id"] as string));
 
     opaqueClient.passwordOpaqueLogin(username, password)
@@ -1078,7 +1011,7 @@ function performClassicLoginWithMigrationAsync(username: string, password: strin
             });
         }
 
-        return handleLoginSuccess(username, password, loginDetails, true);
+        return storeLogin(username, loginDetails);
     }).then((loginDetails) => {
         return loadDEAAndClose(loginDetails["session_id"]);
     });
@@ -1090,7 +1023,7 @@ function performClassicLoginWithMigrationAsync(username: string, password: strin
 function performClassicLoginWithMigration(username: string, password: string, loginButton: HTMLButtonElement, cancelButton: HTMLButtonElement, progress: HTMLElement, loginError: HTMLElement) {
     classicLogin(username, password)
         .then((loginDetails) => {
-            return handleLoginSuccess(username, password, loginDetails, true);
+            return storeLogin(username, loginDetails);
         })
         .then((loginDetails) => {
             return loadDEAAndClose(loginDetails["session_id"]);
@@ -1129,7 +1062,7 @@ function finish2faLogin(username: string): Promise<void> {
             pat = token;
             return addonOpaqueClient!.patOpaqueLogin(username, token);
         })
-        .then((loginDetails) => handleLoginSuccess(username, pat, loginDetails, false))
+        .then((loginDetails) => storeLogin(username, loginDetails, pat))
         .then((loginDetails) => loadDEAAndClose(loginDetails["session_id"] as string));
 }
 
@@ -1357,6 +1290,47 @@ if (safariAvailable()) {
         registerBtn.disabled = false;
         if (location.hash === "#register") { registerBtn.click(); }
     }).catch(() => { registerBtn.textContent = message("safariUnavailable"); });
+}
+
+else if (typeof browser.identity?.launchWebAuthFlow === "function")
+{
+    const panel = elById("welcome-panel");
+    const button = elById<HTMLButtonElement>("btn-connect");
+    const status = elById("connect-status");
+    const info = panel.querySelector<HTMLElement>("p[data-i18n]")!;
+    info.dataset.i18n = "connectInfo";
+    button.hidden = false;
+    button.onclick = async () =>
+    {
+        if (button.disabled) { return; }
+        const actions = panel.querySelectorAll("button");
+        actions.forEach(action => { action.disabled = true; });
+        status.textContent = message("connectWaiting");
+        try
+        {
+            const baseUrl = await getApiBaseUrl();
+            const result = await connectAccount(browser, baseUrl);
+            if (result.status === "cancelled")
+            {
+                status.textContent = message("connectCancelled");
+                return;
+            }
+            if (await getApiBaseUrl() !== baseUrl) { throw new Error("Server changed"); }
+            await saveConnectedAccount(result.username, result.token, result.data, baseUrl);
+            status.textContent = message("connectSuccess");
+            await browser.runtime.sendMessage({ action: "auth_completed" }).catch(() => undefined);
+            await eigeneSeiteSchliessen().catch(() => undefined);
+        }
+        catch
+        {
+            status.textContent = message("connectFailed");
+        }
+        finally
+        {
+            actions.forEach(action => { action.disabled = false; });
+            fitWindowToContent();
+        }
+    };
 }
 
 export {};

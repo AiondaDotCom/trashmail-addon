@@ -60,7 +60,7 @@
         }
     },
 
-    "welcomeTitle": {"message": "Bem-vindo ao Add-on do Aionda Mail"},
+    "welcomeTitle": {"message": "Bem-vindo ao Aionda Mail"},
     "welcomeRegisterTitle": {"message": "Criar conta"},
     "confirmResendInMinutes": {"message": "Reenviar em $1 min"},
     "confirmResendInSeconds": {"message": "Reenviar em $1 s"},
@@ -141,7 +141,12 @@
 
     "username": {"message": "Nome de utilizador"},
     "password": {"message": "Palavra-passe"},
-    "passwordOrPat": {"message": "Palavra-passe / Token de acesso pessoal"},
+    "connectAccount": {"message": "Ligar ao Aionda Mail"},
+    "connectInfo": {"message": "Confirma a ligação no Aionda Mail para criares endereços descartáveis diretamente no navegador."},
+    "connectWaiting": {"message": "A aguardar a tua confirmação no Aionda Mail…"},
+    "connectCancelled": {"message": "Ligação cancelada."},
+    "connectFailed": {"message": "Não foi possível estabelecer a ligação. Tenta novamente ou inicia sessão com a tua palavra-passe."},
+    "connectSuccess": {"message": "Ligação ao Aionda Mail estabelecida."},
     "email": {"message": "E-mail"},
     "saved": {"message": "Guardado"},
     "undo": {"message": "Desfazer"},

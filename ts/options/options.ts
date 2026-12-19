@@ -1,5 +1,6 @@
 "use strict";
 
+import { connectedAccount, disconnectConnectedAccount } from "../connected-account";
 import { beimSchliessen, seiteOeffnen } from "../fenster";
 import { kiHilfeOeffnen } from "../help/ki-oeffnen";
 import { refreshRealEmails, updateEmailSelect } from "../real-emails";
@@ -59,7 +60,17 @@ function openWelcome(panel: string) {
  * Manager-Login) serverseitig, leert die gespeicherten Zugangsdaten und
  * laedt die Seite neu (zeigt dann "Nicht angemeldet" + "Anmelden").
  */
-function logout() {
+async function logout() {
+    if (await connectedAccount()) {
+        try {
+            await disconnectConnectedAccount();
+        } catch {
+            const error = elById("error_msg");
+            error.textContent = browser.i18n.getMessage("errorGenericServer");
+            error.style.display = "block";
+        }
+        return;
+    }
     browser.storage.local.get(["session_id"]).then((local) => {
         const sessionId = (local as LocalStorage)["session_id"];
         const requests: Promise<unknown>[] = [];
@@ -74,7 +85,7 @@ function logout() {
         }).catch(() => undefined));
         return Promise.all(requests);
     }).then(() => Promise.all([
-        browser.storage.sync.remove(["username", "password"]),
+        (browser.storage.sync ?? browser.storage.local).remove(["username", "password"]),
         browser.storage.local.remove(["session_id", "is_opaque_account", "real_emails", "domains", "previous_addresses"]),
     ])).then(() => {
         window.location.reload();
@@ -144,7 +155,7 @@ function restoreOptions() {
         }
     }
 
-    const p1 = browser.storage.sync.get();
+    const p1 = (browser.storage.sync ?? browser.storage.local).get();
     const p2 = browser.storage.local.get(["real_emails", "domains"]);
     Promise.all([p1, p2]).then(async ([sync, local]) => {
         if (safariAvailable()) {
@@ -158,8 +169,9 @@ function restoreOptions() {
                 setCurrentOptions([{ ...sync, username }, defaults]);
             });
         }
-        setCurrentOptions([sync, local]);
-        const refreshed = await refreshRealEmails();
+        const account = await connectedAccount();
+        setCurrentOptions([account ? { ...sync, username: account.username } : sync, local]);
+        const refreshed = await refreshRealEmails(undefined, account);
         if (refreshed) { updateEmailSelect(elById<HTMLSelectElement>("default_email"), refreshed); }
     }).catch((error: unknown) => console.warn("[Aionda Mail] Address refresh failed:", error));
 
@@ -171,13 +183,20 @@ function restoreOptions() {
     }
 }
 document.addEventListener("DOMContentLoaded", restoreOptions);
+// Auch wenn ein anderes Fenster den Widerruf feststellt, dürfen die
+// Optionen nicht weiter den alten Kontonamen und seine Zieladressen zeigen.
+browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.connectedAccount?.oldValue && !changes.connectedAccount.newValue) {
+        window.location.reload();
+    }
+});
 
 
 function saveOptions(e: Event) {
     e.preventDefault();
     elById("saved_msg").style.display = "none";
 
-    const getter = browser.storage.sync.get(["default_email", "default_domain", "default_forwards", "default_expire",
+    const getter = (browser.storage.sync ?? browser.storage.local).get(["default_email", "default_domain", "default_forwards", "default_expire",
         "default_masq", "default_notify", "default_send", "guardian_enabled"]);
 
     const form = new FormData(e.target as HTMLFormElement);
@@ -199,7 +218,7 @@ function saveOptions(e: Event) {
         if (sessionStorage !== null)
             {sessionStorage.setItem("undo", JSON.stringify(storage));}
 
-        browser.storage.sync.set(formObj).then(() => {
+        (browser.storage.sync ?? browser.storage.local).set(formObj).then(() => {
             const msg = elById("saved_msg");
             msg.style.display = "block";
 
@@ -213,7 +232,7 @@ document.querySelector("form")!.addEventListener("submit", saveOptions);
 
 function undoOptions() {
     const undo = JSON.parse(sessionStorage.getItem("undo") as string);
-    browser.storage.sync.set(undo).then(() => {
+    (browser.storage.sync ?? browser.storage.local).set(undo).then(() => {
         window.location.reload();
     });
 }
@@ -224,7 +243,7 @@ function resetOptions() {
         "default_email", "default_forwards", "default_expire",
         "default_masq", "default_notify", "default_send",
         "default_domain"];
-    browser.storage.sync.get(options).then((storage) => {
+    (browser.storage.sync ?? browser.storage.local).get(options).then((storage) => {
         if (sessionStorage !== null) {
             // Save current options, in case user wants to undo this action.
             sessionStorage.setItem("undo", JSON.stringify(storage));
@@ -232,7 +251,7 @@ function resetOptions() {
             // When page is reloaded, restoreOptions() will display success/undo.
             sessionStorage.setItem("reset", String(true));
         }
-        browser.storage.sync.remove(options).then(() => {
+        (browser.storage.sync ?? browser.storage.local).remove(options).then(() => {
             (window.location.reload as (forcedReload?: boolean) => void)(true);
         });
     });

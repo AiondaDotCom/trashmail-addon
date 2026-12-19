@@ -57,31 +57,27 @@ afterEach(() => {
 });
 
 describe('install / onInstalled', () => {
-    it('opens the options page on install when no username is stored (Firefox onInstalled path)', async () => {
+    it('opens the connection page directly after a new installation', async () => {
         await importBackground();
-        mock.runtime.onInstalled.trigger();
+        mock.runtime.onInstalled.trigger({ reason: 'install' });
         await flush();
-        expect(mock.runtime.openOptionsPageCalls).toBe(1);
+        expect(mock.tabs.list.map(tab => tab.url)).toEqual([mock.runtime.getURL('options/welcome.html')]);
     });
 
-    it('does NOT open the options page when a username is already stored', async () => {
-        await mock.storage.sync.set({ username: 'alice' });
+    it('does not open a tab when the user has credentials', async () => {
+        await mock.storage.sync.set({ username: 'alice', password: 'tmpat_test' });
         await importBackground();
-        mock.runtime.onInstalled.trigger();
+        mock.runtime.onInstalled.trigger({ reason: 'install' });
         await flush();
-        expect(mock.runtime.openOptionsPageCalls).toBe(0);
+        expect(mock.tabs.list).toHaveLength(0);
     });
 
-    it('uses the service-worker install event when ServiceWorkerGlobalScope exists', async () => {
+    it('does not interrupt the user during a service worker update', async () => {
         setGuardianGlobals({ ServiceWorkerGlobalScope: class {} });
         await importBackground();
-        const event = new Event('install') as Event & { waitUntil: (promise: Promise<unknown>) => void };
-        let waited: Promise<unknown> | undefined;
-        event.waitUntil = (promise: Promise<unknown>): void => { waited = promise; };
-        self.dispatchEvent(event);
-        await waited;
+        mock.runtime.onInstalled.trigger({ reason: 'update' });
         await flush();
-        expect(mock.runtime.openOptionsPageCalls).toBe(1);
+        expect(mock.tabs.list).toHaveLength(0);
     });
 });
 
@@ -100,6 +96,31 @@ describe('context menu bootstrap', () => {
         } finally {
             delete (globalThis as Record<string, unknown>)['importScripts'];
         }
+    });
+});
+
+describe('paste-address shortcut', () => {
+    it('uses the supplied tab and ignores unrelated commands', async () => {
+        await importBackground();
+        const tab = { id: 8, windowId: 2, url: 'https://shop.test/' };
+        mock.commands.onCommand.trigger('other', tab);
+        await flush();
+        expect(mock.windows.created).toHaveLength(0);
+        mock.commands.onCommand.trigger('paste-address', tab);
+        await flush();
+        expect(mock.storage.local.data.get('pending_create_address')).toMatchObject({ tabId: 8, frameId: 0 });
+        expect(mock.windows.created[0]?.url).toContain('welcome.html');
+    });
+    it('uses the active tab when the browser omits the tab', async () => {
+        await mock.storage.sync.set({ username: 'bob', password: 'tmpat_test' });
+        await importBackground();
+        mock.commands.onCommand.trigger('paste-address');
+        await flush();
+        expect(mock.windows.created).toHaveLength(0);
+        await mock.tabs.create({ url: 'https://shop.test/' });
+        mock.commands.onCommand.trigger('paste-address');
+        await flush();
+        expect(mock.windows.created[0]?.url).toContain('create-address.html');
     });
 });
 

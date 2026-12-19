@@ -1,0 +1,95 @@
+/* Gemeinsame Farben für die Erweiterungsseiten. iPhone und iPad verwenden ios.css. */
+@media (prefers-color-scheme: dark) {
+    html:not(.ios) body {
+        color-scheme: dark;
+        color: #f1f5f9;
+        background: #0f172a;
+    }
+    html:not(.ios) :is(.header, .card, #security-status.inactive) {
+        background: #1e293b;
+        border-color: #475569;
+        color: #f1f5f9;
+    }
+    html:not(.ios) :is(.brand, .header) img {
+        box-sizing: content-box;
+        padding: 6px 10px;
+        border-radius: 10px;
+        background: #fff;
+    }
+    html:not(.ios) :is(.header h1, .card h1, .form-label, .hint, .checkbox-item label, .plus-info) {
+        color: #cbd5e1;
+    }
+    html:not(.ios) :is(#username, .card a) {
+        color: #67e8f9;
+    }
+    html:not(.ios) :is(select, input[type="text"], .checkbox-group, .btn-secondary, .page button) {
+        color: #f1f5f9;
+        border-color: #64748b;
+        background-color: #334155;
+    }
+    html:not(.ios) select:disabled {
+        color: #cbd5e1;
+        background-color: #1e293b;
+    }
+    html:not(.ios) :is(select, input[type="text"]):focus {
+        outline: 2px solid #67e8f9;
+        outline-offset: 1px;
+    }
+    html:not(.ios) :is(.btn-secondary, .page button):hover {
+        background-color: #475569;
+    }
+    html:not(.ios) #btn-logout {
+        color: #fecaca;
+        border-color: #f87171;
+    }
+    html:not(.ios) #btn-logout:hover {
+        background-color: #7f1d1d;
+    }
+    html:not(.ios) #debug-panel {
+        color-scheme: light;
+        color: #0f172a;
+    }
+}
+
+/* Die Symbolleiste öffnet ein 400 × 600 großes Formular. Die Breite
+   entspricht einem Telefon, das Fenster hat aber keine zusätzliche Höhe. */
+html:not(.ios) .im-popup .header { padding: 10px 12px; }
+html:not(.ios) .im-popup .header img { height: 22px; }
+html:not(.ios) .im-popup .header h1 { font-size: 15px; }
+html:not(.ios) .im-popup .container { padding: 8px; }
+html:not(.ios) .im-popup .card-body { padding: 14px; }
+html:not(.ios) .im-popup .form-group { margin-bottom: 12px; }
+html:not(.ios) .im-popup .form-label { margin-bottom: 5px; }
+html:not(.ios) .im-popup :is(input[type="text"],select) {
+    padding: 8px 10px;
+    min-height: 38px;
+}
+html:not(.ios) .im-popup select { padding-right: 28px; background-position: right 9px center; }
+html:not(.ios) .im-popup .checkbox-group { padding: 10px; gap: 9px; }
+html:not(.ios) .im-popup .checkbox-item { gap: 8px; }
+html:not(.ios) .im-popup .plus-info { margin-top: 5px; }
+html:not(.ios) .im-popup .btn-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 10px;
+    gap: 8px;
+}
+html:not(.ios) .im-popup .btn { min-width: 0; min-height: 38px; padding: 8px; }
+html:not(.ios) .im-popup #btn-create { grid-column: 1 / -1; }
+html:not(.ios) .im-popup .error { margin-top: 8px; padding-block: 9px; overflow-wrap: anywhere; }
+html:not(.ios) .im-popup .error button {
+    margin-top: 6px; border: 0; background: transparent; color: inherit;
+    text-decoration: underline; font: inherit; cursor: pointer;
+}
+@media (min-width: 370px) {
+    html:not(.ios) .im-popup .address-row { flex-wrap: nowrap; gap: 5px; }
+    html:not(.ios) .im-popup .address-row .at-symbol { display: inline; }
+    html:not(.ios) .im-popup .address-row :is(input, select) { flex: 1 1 0; }
+    html:not(.ios) .im-popup .form-row {
+        grid-template-columns: 1.15fr 1fr;
+        gap: 10px;
+        margin-bottom: 0;
+        align-items: end;
+    }
+    html:not(.ios) .im-popup .form-row .form-group { min-width: 0; }
+}

@@ -1,15 +1,27 @@
+import { connectedAccount, connectedRequest, type ConnectedAccount } from "./connected-account";
 import { isSessionRejected } from "./session-codes";
 
 interface RefreshedEmails {
     emails: string[];
     defaultEmail: string;
-    sessionId: string;
+    sessionId?: string;
 }
 
 /** #0e21f82b: Den Server beim Öffnen fragen, nicht den Login-Cache für aktuell halten. */
-export async function refreshRealEmails(sessionId?: string): Promise<RefreshedEmails | undefined> {
+export async function refreshRealEmails(sessionId?: string, account?: ConnectedAccount): Promise<RefreshedEmails | undefined> {
     const browser = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
-    const sync = await browser.storage.sync.get(["username", "password"]);
+    if (account) {
+        const data = await connectedRequest(account, "list_real_emails") as { real_email_list?: unknown };
+        const emails = data?.real_email_list;
+        if (!Array.isArray(emails) || !emails.every((email): email is string => typeof email === "string")) {
+            throw new Error(browser.i18n.getMessage("errorGenericServer"));
+        }
+        const { default_email: preferred } = await (browser.storage.sync ?? browser.storage.local).get("default_email");
+        if ((await connectedAccount())?.token !== account.token) { return undefined; }
+        await browser.storage.local.set({ real_emails: emails });
+        return { emails, defaultEmail: typeof preferred === "string" && emails.includes(preferred) ? preferred : "vault" };
+    }
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]);
     if (!sync.username) { return undefined; }
     const local = await browser.storage.local.get("session_id");
     let session = sessionId ?? local.session_id as string | undefined;
@@ -39,12 +51,12 @@ export async function refreshRealEmails(sessionId?: string): Promise<RefreshedEm
         throw new Error("The server returned an invalid email address list.");
     }
     // Abmelden/Kontowechsel während der Anfrage darf keine alten Daten zurückschreiben.
-    const current = await browser.storage.sync.get(["username", "password", "default_email"]);
+    const current = await (browser.storage.sync ?? browser.storage.local).get(["username", "password", "default_email"]);
     if (current.username !== sync.username || current.password !== sync.password) { return undefined; }
     const preferred = typeof current.default_email === "string" ? current.default_email : "vault";
     const defaultEmail = preferred === "vault" || raw.includes(preferred) ? preferred : "vault";
     await browser.storage.local.set({ real_emails: raw, session_id: session });
-    if (defaultEmail !== preferred) { await browser.storage.sync.set({ default_email: defaultEmail }); }
+    if (defaultEmail !== preferred) { await (browser.storage.sync ?? browser.storage.local).set({ default_email: defaultEmail }); }
     return { emails: raw, defaultEmail, sessionId: session };
 }
 

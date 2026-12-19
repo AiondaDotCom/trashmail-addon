@@ -31,6 +31,8 @@
 
         <p data-i18n="welcomeInfo"></p>
 
+        <button type="button" id="btn-connect" data-i18n="connectAccount" hidden></button>
+        <div id="connect-status" role="status" aria-live="polite"></div>
         <button id="btn-show-register" data-i18n="buttonToRegister"></button>
         <button id="btn-show-login" data-i18n="buttonToLogin"></button>
     </div>
@@ -108,7 +110,7 @@
             </div>
 
             <div>
-                <label for="login-password" data-i18n="passwordOrPat"></label>
+                <label for="login-password" data-i18n="password"></label>
                 <input id="login-password" type="password" name="password" autocomplete="current-password" minlength="6" required />
             </div>
 

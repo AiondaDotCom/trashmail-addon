@@ -1,5 +1,6 @@
 "use strict";
 
+import { connectedAccount, connectedRequest, type ConnectedAccount } from "../connected-account";
 import { eigeneSeiteSchliessen, fensterAnpassen } from "../fenster";
 import { getOrgDomainResolver } from "../public-suffix";
 import { refreshRealEmails, updateEmailSelect } from "../real-emails";
@@ -8,7 +9,7 @@ import { isSessionRejected } from "../session-codes";
 
 // Compatibility layer for browser and chrome
 const browser: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
-const lang = browser.i18n.getUILanguage().substring(0, 2);
+const lang = (browser.i18n.getUILanguage?.() ?? navigator.language).substring(0, 2);
 const mailFaker = new MailFaker(lang);
 
 interface CreateAddressSync {
@@ -63,7 +64,7 @@ function isCreateDeaSessionError(error: unknown): boolean {
  * zurueckgegeben.
  */
 async function reauthAndGetSession(): Promise<string> {
-    const sync = await browser.storage.sync.get(["username", "password"]) as CreateAddressSync;
+    const sync = await (browser.storage.sync ?? browser.storage.local).get(["username", "password"]) as CreateAddressSync;
     const username = sync["username"];
     const password = sync["password"];
     if (!username || !password) {
@@ -134,7 +135,8 @@ if (aufruf.has("tab")) {
     frameId = Number(aufruf.get("frame") ?? "0") || 0;
     parentUrl = aufruf.get("url") ?? undefined;
 }
-const p1 = browser.storage.sync.get();
+const p1 = (browser.storage.sync ?? browser.storage.local).get();
+let connection: ConnectedAccount | undefined;
 let appAccount: SafariAccount | undefined;
 async function loadLocal(): Promise<CreateAddressLocal> {
     if (safariAvailable()) {
@@ -157,6 +159,7 @@ async function loadLocal(): Promise<CreateAddressLocal> {
         window.addEventListener("focus", () => void check());
         return safariDefaults(account);
     }
+    connection = await connectedAccount();
     return browser.storage.local.get(["domains", "real_emails", "session_id"]);
 }
 const p2 = loadLocal();
@@ -244,7 +247,7 @@ const loginDetails: Promise<TmApiResponse> = Promise.all([p1, p2]).then((result:
 }).then((result: [CreateAddressSync, CreateAddressLocal]) => {
     const [sync, local] = result;
 
-    if (appAccount) { return {}; }
+    if (appAccount || connection) { return {}; }
 
     // If we have a stored session_id, use it directly. Falls sie serverseitig
     // abgelaufen ist, faengt der Retry in createAddress() das ab (create_dea
@@ -278,7 +281,7 @@ const loginDetails: Promise<TmApiResponse> = Promise.all([p1, p2]).then((result:
 const refreshedLogin = loginDetails.then(async (login) => {
     if (appAccount) { return login; }
     try {
-        const refreshed = await refreshRealEmails(login.session_id);
+        const refreshed = await refreshRealEmails(login.session_id, connection);
         if (refreshed) {
             updateEmailSelect(elById<HTMLSelectElement>("email"), refreshed);
             return { ...login, session_id: refreshed.sessionId };
@@ -363,12 +366,14 @@ async function createAddress(e: Event) {
                 "masq": form.get("masq") || false,
                 "notify": form.get("notify") || false,
                 "vault": isVault,
-                "website": form.get("send") ? parentUrl : "",
+                "website": form.get("send") ? (parentUrl ?? "") : "",
             },
         };
 
         if (appAccount) {
             await safariCreate(appAccount, json.data);
+        } else if (connection) {
+            await connectedRequest(connection, "create_dea", json.data);
         } else {
             try {
                 await callAPI(data, json);
@@ -466,7 +471,8 @@ async function createAddress(e: Event) {
 
     } catch (msg) {
         error.innerText = msg instanceof Error ? msg.message : String(msg);
-        if (safariAvailable()) {
+        const disconnected = connection && (await connectedAccount())?.token !== connection.token;
+        if (safariAvailable() || disconnected) {
             const settings = document.createElement("button");
             settings.type = "button";
             settings.textContent = browser.i18n.getMessage("optionsSettingsTitle");
@@ -475,7 +481,8 @@ async function createAddress(e: Event) {
         }
         error.style.display = "block";
         progress.style.display = "none";
-        createButton.disabled = false;
+        createButton.disabled = Boolean(disconnected);
+        if (imPopup) { error.scrollIntoView?.({ block: "nearest" }); }
     }
 }
 

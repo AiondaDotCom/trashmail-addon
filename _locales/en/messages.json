@@ -62,7 +62,7 @@
         }
     },
 
-    "welcomeTitle": {"message": "Welcome to the Aionda Mail Add-on"},
+    "welcomeTitle": {"message": "Welcome to Aionda Mail"},
     "welcomeRegisterTitle": {"message": "Create account"},
     "confirmResendInMinutes": {"message": "Resend in $1 min"},
     "confirmResendInSeconds": {"message": "Resend in $1 sec"},
@@ -143,7 +143,12 @@
 
     "username": {"message": "Username"},
     "password": {"message": "Password"},
-    "passwordOrPat": {"message": "Password / Personal Access Token"},
+    "connectAccount": {"message": "Connect to Aionda Mail"},
+    "connectInfo": {"message": "Approve the connection in Aionda Mail to create disposable addresses directly in your browser."},
+    "connectWaiting": {"message": "Waiting for your approval in Aionda Mail…"},
+    "connectCancelled": {"message": "Connection cancelled."},
+    "connectFailed": {"message": "Could not connect. Try again or sign in with your password."},
+    "connectSuccess": {"message": "Connected to Aionda Mail."},
     "email": {"message": "Email"},
     "saved": {"message": "Saved"},
     "undo": {"message": "Undo"},

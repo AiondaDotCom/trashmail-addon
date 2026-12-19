@@ -1,10 +1,11 @@
 #!/bin/bash
 #
-# Build ZIP packages for Chrome and Firefox
+# Build ZIP packages for Chrome, Opera and Firefox
 # Usage:
 #   ./build.sh chrome    - Chrome ZIP
 #   ./build.sh firefox   - Firefox ZIP
-#   ./build.sh all       - Both ZIPs
+#   ./build.sh opera     - Opera ZIP (same Chromium manifest)
+#   ./build.sh all       - All browser ZIPs
 #
 
 set -e
@@ -23,6 +24,11 @@ EXCLUDE=(
     "ts"
     "tests"
     "tsconfig.json"
+    "tools"
+    "package.json"
+    "package-lock.json"
+    ".gitignore"
+    "node_modules"
     "build.sh"
     "BUILD_README.md"
     "SOURCE_README.md"
@@ -45,9 +51,9 @@ for item in "${EXCLUDE[@]}"; do
     EXCLUDE_ARGS+=( -x "./$item" -x "./$item/*" )
 done
 
-build_chrome() {
-    local outfile="aionda-mail-chrome-${VERSION}.zip"
-    echo "Building Chrome ZIP: $outfile"
+build_chromium() {
+    local outfile="aionda-mail-$1-${VERSION}.zip"
+    echo "Building Chromium ZIP: $outfile"
 
     # Current manifest.json is Chrome (service_worker)
     # Backup and ensure Chrome manifest is active
@@ -108,8 +114,8 @@ build_source() {
 }
 
 case "${1:-all}" in
-    chrome)
-        build_chrome
+    chrome|opera)
+        build_chromium "$1"
         ;;
     firefox)
         build_firefox
@@ -118,15 +124,17 @@ case "${1:-all}" in
         build_source
         ;;
     all)
-        build_chrome
+        build_chromium chrome
+        /bin/cp -f "aionda-mail-chrome-${VERSION}.zip" "aionda-mail-opera-${VERSION}.zip"
         build_firefox
         echo ""
         echo "Done! Upload:"
         echo "  Chrome:  $SCRIPT_DIR/aionda-mail-chrome-${VERSION}.zip  → Chrome Web Store"
+        echo "  Opera:   $SCRIPT_DIR/aionda-mail-opera-${VERSION}.zip → addons.opera.com"
         echo "  Firefox: $SCRIPT_DIR/aionda-mail-firefox-${VERSION}.zip → addons.mozilla.org"
         ;;
     *)
-        echo "Usage: $0 {chrome|firefox|source|all}"
+        echo "Usage: $0 {chrome|opera|firefox|source|all}"
         exit 1
         ;;
 esac

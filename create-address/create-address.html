@@ -274,8 +274,14 @@
         }
 
         /* Responsive */
+        @media (max-width: 360px) {
+            .container, .card-body {
+                padding: 14px;
+            }
+        }
         @media (max-width: 480px) {
             .form-row {
+                margin-bottom: 20px;
                 grid-template-columns: 1fr;
             }
             .btn-group {
@@ -296,6 +302,7 @@
             }
         }
     </style>
+    <link rel="stylesheet" href="../desktop.css" />
     <!-- #26f94a61: nur auf iPhone/iPad wirksam (html.ios, gesetzt von translate.js) -->
     <link rel="stylesheet" type="text/css" href="../ios.css" />
 </head>

@@ -1168,7 +1168,7 @@ let guardianEnabled = false;
 self.guardianEnabled = false;
 
 function startGuardianIfEnabled(): void {
-    browser.storage.sync.get("guardian_enabled").then(items => {
+    (browser.storage.sync ?? browser.storage.local).get("guardian_enabled").then(items => {
         if (!items.guardian_enabled) {
             console.log("[Guardian] MITM protection disabled (opt-in setting)");
             return;
@@ -1185,7 +1185,7 @@ function startGuardianIfEnabled(): void {
 
 // React to the option being toggled while the service worker is alive
 browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "sync" || !("guardian_enabled" in changes)) {
+    if (area !== (browser.storage.sync ? "sync" : "local") || !("guardian_enabled" in changes)) {
         return;
     }
 

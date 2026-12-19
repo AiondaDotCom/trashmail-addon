@@ -70,7 +70,7 @@ export interface BrowserMock {
         getManifest(): { version: string; short_name: string; name: string };
         openOptionsPage(): Promise<void>;
         onMessage: MockEvent<(message: unknown, sender: unknown, sendResponse: (response?: unknown) => void) => unknown>;
-        onInstalled: MockEvent<() => void>;
+        onInstalled: MockEvent<(details: { reason: string }) => void>;
         /** Routet wie der echte Browser an onMessage-Listener (inkl. `return true`-Pattern). */
         sendMessage(message: unknown): Promise<unknown>;
         openOptionsPageCalls: number;
@@ -102,6 +102,7 @@ export interface BrowserMock {
         create(options: Record<string, unknown>): Promise<string>;
         onClicked: MockEvent<(notificationId: string) => void>;
     };
+    commands: { onCommand: MockEvent<(name: string, tab?: unknown) => void> };
     contextMenus: {
         entries: Array<Record<string, unknown>>;
         create(props: Record<string, unknown>): string;
@@ -289,6 +290,7 @@ export function createBrowserMock(): BrowserMock {
             },
             onClicked: createMockEvent(),
         },
+        commands: { onCommand: createMockEvent() },
         contextMenus: {
             entries: [],
             create(props: Record<string, unknown>): string {

@@ -43,7 +43,7 @@ interface TmApiResponse {
 
 declare function callAPI(data: Record<string, unknown>, json?: Record<string, unknown> | null): Promise<TmApiResponse>;
 declare function isPAT(password: string): boolean;
-declare function createAccessToken(sessionId: string, tokenName: string): Promise<TmApiResponse>;
+declare function createAccessToken(sessionId: string, tokenName: string): Promise<string>;
 declare function getApiBaseUrl(): Promise<string>;
 declare function loadApiBaseUrl(): Promise<string>;
 /** Manager-Tab oeffnen: POST-Login (PAT-OPAQUE bzw. classic) setzt das Session-Cookie, URL bleibt clean. */
