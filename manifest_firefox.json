@@ -5,14 +5,14 @@
     "homepage_url": "https://mail.aionda.com/",
     "name": "__MSG_extensionName__",
     "short_name": "Aionda Mail",
-    "version": "6.2.0",
+    "version": "6.2.1",
     "default_locale": "en",
     "browser_specific_settings": {
         "gecko": {
             "id": "spam@trashmail.net",
             "strict_min_version": "109.0",
             "data_collection_permissions": {
-                "required": ["none"]
+                "required": ["authenticationInfo", "personallyIdentifyingInfo", "browsingActivity", "personalCommunications"]
             }
         }
     },
